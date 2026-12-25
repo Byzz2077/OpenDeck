@@ -9,12 +9,13 @@
 	import Key from "./Key.svelte";
 
 	import { t } from "$lib/i18n";
-	import { slotsOf } from "$lib/keyPanel";
+	import { describeSlot, slotsOf } from "$lib/keyPanel";
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
 	import { deckScale } from "$lib/view";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
+	import { tick } from "svelte";
 
 	export let device: DeviceInfo;
 	export let profile: Profile;
@@ -83,8 +84,18 @@
 		}
 	}
 
-	/** Adds an action to an empty slot and selects it. */
+	/** Adds an action to a slot, in place of the one it has, and selects it. */
 	export async function addAction(action: Action, destination: Context) {
+		if (!action.controllers.includes(destination.controller)) return;
+		const slots = slotsOf(profile, destination.controller);
+		const existing = slots[destination.position];
+		if (existing) {
+			await invoke("remove_instance", { context: existing.context });
+			slots[destination.position] = null;
+			profile = profile;
+			$inspectedInstance = destination;
+			await tick();
+		}
 		await handlePaste({ type: "action", action }, destination);
 		const created = slotsOf(profile, destination.controller)[destination.position];
 		if (created) $inspectedInstance = created.context;
@@ -227,6 +238,7 @@
 						{#each { length: device.columns } as _, c}
 							<Key
 								context={{ device: device.id, profile: profile.id, controller: "Keypad", position: r * device.columns + c }}
+								place={describeSlot({ device: device.id, profile: profile.id, controller: "Keypad", position: r * device.columns + c }, device, $t)}
 								bind:inslot={profile.keys[r * device.columns + c]}
 								on:dragover={handleDragOver}
 								on:drop={(event) => handleDrop(event, "Keypad", r * device.columns + c)}
@@ -245,6 +257,7 @@
 				{#each { length: device.encoders } as _, i}
 					<Key
 						context={{ device: device.id, profile: profile.id, controller: "Encoder", position: i }}
+						place={describeSlot({ device: device.id, profile: profile.id, controller: "Encoder", position: i }, device, $t)}
 						bind:inslot={profile.sliders[i]}
 						on:dragover={handleDragOver}
 						on:drop={(event) => handleDrop(event, "Encoder", i)}
@@ -265,6 +278,7 @@
 							<div class="px-3.5 py-[3.5px]">
 								<Key
 									context={{ device: device.id, profile: profile.id, controller: "Infobar", position: j }}
+									place={describeSlot({ device: device.id, profile: profile.id, controller: "Infobar", position: j }, device, $t)}
 									bind:inslot={profile.infobars[j]}
 									on:dragover={handleDragOver}
 									on:drop={(event) => handleDrop(event, "Infobar", j)}
@@ -279,6 +293,7 @@
 					{/if}
 					<Key
 						context={{ device: device.id, profile: profile.id, controller: "Keypad", position: device.rows * device.columns + i }}
+						place={describeSlot({ device: device.id, profile: profile.id, controller: "Keypad", position: device.rows * device.columns + i }, device, $t)}
 						bind:inslot={profile.keys[device.rows * device.columns + i]}
 						on:dragover={handleDragOver}
 						on:drop={(event) => handleDrop(event, "Keypad", device.rows * device.columns + i)}

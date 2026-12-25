@@ -14,20 +14,26 @@
 
 	export let profile: Profile;
 
+	/** Goes back to the deck, with the key itself selected instead of one of its steps. */
+	function close() {
+		$inspectedInstance = $inspectedParentAction;
+		$inspectedParentAction = null;
+	}
+
 	let listEl: HTMLDivElement;
 	onMount(() => {
 		const first = listEl?.querySelector("[role='listitem']") as HTMLElement | null;
 		first?.focus();
 	});
 
-	let children: ActionInstance[];
-	$: children = profile.keys[$inspectedParentAction!.position]!.children!;
-	let parentUuid: string;
-	$: parentUuid = profile.keys[$inspectedParentAction!.position]!.action.uuid;
-	let parentContext: string;
-	$: parentContext = profile.keys[$inspectedParentAction!.position]!.context;
-	let parentSettings: any;
-	$: parentSettings = profile.keys[$inspectedParentAction!.position]!.settings;
+	// Kept while this view closes, as the store is cleared before it is gone.
+	let parent = $inspectedParentAction!;
+	$: if ($inspectedParentAction) parent = $inspectedParentAction;
+	$: parentInstance = profile.keys[parent.position];
+	$: children = parentInstance?.children ?? [];
+	$: parentUuid = parentInstance?.action.uuid;
+	$: parentContext = parentInstance?.context;
+	$: parentSettings = parentInstance?.settings;
 
 	function handleDragOver(event: DragEvent) {
 		event.preventDefault();
@@ -41,8 +47,8 @@
 		) {
 			return;
 		}
-		let response: ActionInstance | null = await invoke("create_instance", { context: $inspectedParentAction, action });
-		if (response) profile.keys[$inspectedParentAction!.position] = response;
+		let response: ActionInstance | null = await invoke("create_instance", { context: parent, action });
+		if (response) profile.keys[parent.position] = response;
 	}
 
 	async function handleDrop({ dataTransfer }: DragEvent) {
@@ -60,12 +66,12 @@
 	async function removeInstance(index: number, refocus = false) {
 		await invoke("remove_instance", { context: children[index].context });
 		children.splice(index, 1);
-		profile.keys[$inspectedParentAction!.position]!.children = children;
+		profile.keys[parent.position]!.children = children;
 
 		if (index == 0) {
-			profile.keys[$inspectedParentAction!.position]!.settings.delays?.splice(0, 1);
+			profile.keys[parent.position]!.settings.delays?.splice(0, 1);
 		} else {
-			profile.keys[$inspectedParentAction!.position]!.settings.delays?.splice(index - 1, 1);
+			profile.keys[parent.position]!.settings.delays?.splice(index - 1, 1);
 		}
 
 		if (!refocus) return;
@@ -85,7 +91,7 @@
 		const target = event.currentTarget as HTMLInputElement;
 		const val = Math.max(0, parseInt(target.value) || 0);
 		const settings = await invoke<any>("set_child_delay", { parentContext, index, delayMs: val });
-		profile.keys[$inspectedParentAction!.position]!.settings = settings;
+		profile.keys[parent.position]!.settings = settings;
 	}
 
 	function handleListKeydown(event: KeyboardEvent) {
@@ -122,12 +128,12 @@
 
 <svelte:window
 	on:keydown={(event) => {
-		if (event.key == "Escape") $inspectedParentAction = null;
+		if (event.key == "Escape") close();
 	}}
 />
 
 <div class="px-6 pt-6 pb-4 text-neutral-300">
-	<button class="float-right text-xl" on:click={() => ($inspectedParentAction = null)} aria-label={$t("settings.close")}>✕</button>
+	<button class="float-right text-xl" on:click={close} aria-label={$t("settings.close")}>✕</button>
 	<h1 class="font-semibold text-2xl">{parentUuid == "opendeck.toggleaction" ? $t("parent_action_view.toggle") : $t("parent_action_view.multi")}</h1>
 </div>
 
@@ -135,7 +141,7 @@
 <div
 	bind:this={listEl}
 	class="flex flex-col grow min-h-0 overflow-auto"
-	on:click={() => ($inspectedInstance = null)}
+	on:click={() => ($inspectedInstance = $inspectedParentAction)}
 	role="list"
 	aria-label="{parentUuid == 'opendeck.toggleaction' ? $t('parent_action_view.toggle') : $t('parent_action_view.multi')} {$t('parent_action_view.children')}"
 	on:keydown={handleListKeydown}
@@ -199,8 +205,8 @@
 		class="flex flex-row items-center mx-4 mt-2 mb-4 p-3 bg-black/35 hover:bg-black/50 transition-colors border border-dashed border-neutral-600 rounded-lg focus-within:outline-solid focus-within:outline-offset-2 focus-within:outline-blue-500"
 		on:dragover={handleDragOver}
 		on:drop={handleDrop}
-		on:click={() => ($inspectedInstance = null)}
-		on:focus={() => ($inspectedInstance = null)}
+		on:click={() => ($inspectedInstance = $inspectedParentAction)}
+		on:focus={() => ($inspectedInstance = $inspectedParentAction)}
 		on:keydown={(e) => {
 			if ((e.ctrlKey || e.metaKey) && e.key == "v") handlePaste();
 		}}

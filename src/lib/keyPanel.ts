@@ -1,13 +1,21 @@
 import type { ActionInstance } from "./ActionInstance.ts";
 import type { Context } from "./Context.ts";
+import type { DeviceInfo } from "./DeviceInfo.ts";
 import type { Profile } from "./Profile.ts";
+
+import { inspectedInstance } from "./propertyInspector.ts";
 
 import { type Writable, writable } from "svelte/store";
 
-export type KeyPanelTab = "settings" | "look" | "add";
-export const keyPanelTab: Writable<KeyPanelTab> = writable("add");
+/** What the panel shows below the selected key: the settings of its action, how it looks, or the actions it can be changed to. */
+export type KeyPanelMode = "settings" | "text" | "picture" | "change";
+export const keyPanelMode: Writable<KeyPanelMode> = writable("settings");
+inspectedInstance.subscribe(() => keyPanelMode.set("settings"));
 
 export const LOOK_TARGET = "key-panel-look";
+
+/** Name of the category that each action is listed in, by the UUID of the action. */
+export const actionCategories: Writable<{ [uuid: string]: string }> = writable({});
 
 /** Splits an action context such as "device.profile.Keypad.0.0" into the slot it belongs to and its index in that slot. */
 export function parseContext(inspected: string | Context): { context: Context; index: number } {
@@ -20,6 +28,14 @@ export function parseContext(inspected: string | Context): { context: Context; i
 
 export function isSameSlot(a: Context, b: Context): boolean {
 	return a.device == b.device && a.profile == b.profile && a.controller == b.controller && a.position == b.position;
+}
+
+/** The name of a slot, such as "Key 3". */
+export function describeSlot({ controller, position }: Context, device: DeviceInfo, t: (key: string) => string): string {
+	if (controller == "Encoder") return `${t("device_view.encoder")} ${position + 1}`;
+	if (controller == "Infobar") return t("device_view.infobar");
+	const keys = device.rows * device.columns;
+	return position >= keys ? `${t("device_view.touchpoint")} ${position - keys + 1}` : `${t("device_view.key")} ${position + 1}`;
 }
 
 export function slotsOf(profile: Profile, controller: string): (ActionInstance | null)[] {

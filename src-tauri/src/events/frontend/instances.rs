@@ -256,6 +256,20 @@ pub async fn set_state(context: ActionContext, index: u16, state: ActionState) -
 	Ok(())
 }
 
+/// Change the settings of an instance from the app, for actions that it provides an editor for.
+#[command]
+pub async fn set_instance_settings(app: AppHandle, context: ActionContext, settings: serde_json::Value) -> Result<(), Error> {
+	let mut locks = acquire_locks_mut().await;
+	let Some(instance) = get_instance_mut(&context, &mut locks).await? else {
+		return Ok(());
+	};
+	instance.settings = settings;
+	let _ = crate::events::outbound::settings::did_receive_settings(instance, false).await;
+	save_profile_now(&context.device, &mut locks).await?;
+	update_state(&app, context, &mut locks).await?;
+	Ok(())
+}
+
 #[command]
 pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_ms: u64) -> Result<serde_json::Value, Error> {
 	let mut locks = acquire_locks_mut().await;

@@ -5,6 +5,7 @@
 	import ProfilePreview from "./ProfilePreview.svelte";
 
 	import { t } from "$lib/i18n";
+	import { describeSlot } from "$lib/keyPanel";
 	import { groupColour, type GroupColours } from "$lib/profileColours";
 	import { linkedProfile } from "$lib/profileIcons";
 	import { displayName } from "$lib/profileNames";
@@ -49,10 +50,7 @@
 	$: incoming = links.filter(({ to }) => to == current);
 	$: outgoing = links.filter(({ from }) => from == current);
 
-	function describeKey(key: number, device: DeviceInfo): string {
-		const keys = device.rows * device.columns;
-		return key >= keys ? `${$t("device_view.touchpoint")} ${key - keys + 1}` : `${$t("device_view.key")} ${key + 1}`;
-	}
+	$: describeKey = (key: number) => describeSlot({ device: device.id, profile: "", controller: "Keypad", position: key }, device, $t);
 
 	$: rootCell = Math.min(60, 320 / device.columns);
 	$: cell = Math.max(14, Math.min(32, 176 / device.columns));
@@ -103,8 +101,8 @@
 						<div class="flex flex-row flex-wrap grow items-center gap-x-5 gap-y-3 min-w-0 p-2.5 rounded-3xl" style:background={colour.stage}>
 							<img
 								src={link?.image}
-								alt={link ? describeKey(link.key, device) : ""}
-								title={link ? `${root.name}, ${describeKey(link.key, device)}` : ""}
+								alt={link ? describeKey(link.key) : ""}
+								title={link ? `${root.name}, ${describeKey(link.key)}` : ""}
 								class="shrink-0 w-14 h-14 ml-1 object-cover bg-key rounded-2xl"
 								style:box-shadow="0 0 0 3px {colour.accent}"
 							/>
@@ -162,7 +160,7 @@
 			<div class="min-w-0 max-w-80">
 				<p class="text-sm text-neutral-400">{$t("overview.opened_from")}</p>
 				<p class="font-medium leading-tight text-neutral-200 line-clamp-2">
-					{incoming.map(({ from, key }) => `${displayName(from)}, ${describeKey(key, device)}`).join(" · ")}
+					{incoming.map(({ from, key }) => `${displayName(from)}, ${describeKey(key)}`).join(" · ")}
 				</p>
 			</div>
 		{/if}

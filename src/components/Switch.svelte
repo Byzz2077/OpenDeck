@@ -1,10 +1,19 @@
 <script lang="ts">
+	import { createEventDispatcher } from "svelte";
+
 	export let label: string;
 	export let description: string = "";
 	export let checked: boolean;
+
+	const dispatch = createEventDispatcher<{ change: boolean }>();
+
+	function toggle() {
+		checked = !checked;
+		dispatch("change", checked);
+	}
 </script>
 
-<button class="flex flex-row items-center gap-6 w-full py-3 text-left" role="switch" aria-checked={checked} on:click={() => (checked = !checked)}>
+<button class="flex flex-row items-center gap-6 w-full py-3 text-left" role="switch" aria-checked={checked} on:click={toggle}>
 	<span class="grow min-w-0">
 		<span class="block font-medium text-neutral-200">{label}</span>
 		{#if description}

@@ -11,7 +11,7 @@
 	import InstanceEditor from "./InstanceEditor.svelte";
 
 	import { t } from "$lib/i18n";
-	import { isSameSlot, keyPanelTab, LOOK_TARGET, parseContext } from "$lib/keyPanel";
+	import { isSameSlot, keyPanelMode, LOOK_TARGET, parseContext } from "$lib/keyPanel";
 	import { portal } from "$lib/portal";
 	import { linkedProfile } from "$lib/profileIcons";
 	import { linkName } from "$lib/profileNames";
@@ -25,6 +25,8 @@
 
 	export let context: Context | null;
 	export let label: string = "";
+	/** Name of the slot in the key panel. */
+	export let place: string = "";
 	export let tabindex: number = 0;
 	export let role: string = "gridcell";
 
@@ -107,7 +109,7 @@
 		$openContextMenu = null;
 		if (!slot) return;
 		$inspectedInstance = slot.context;
-		$keyPanelTab = "look";
+		$keyPanelMode = "text";
 	}
 
 	function copy() {
@@ -128,6 +130,10 @@
 	async function clear() {
 		$openContextMenu = null;
 		if (!slot) return;
+		if ($inspectedParentAction) {
+			$inspectedParentAction = null;
+			await tick();
+		}
 		await invoke("remove_instance", { context: slot.context });
 		slot = null;
 		inslot = slot;
@@ -287,8 +293,10 @@
 	</div>
 {/if}
 
-{#if slot && inspected && $keyPanelTab == "look"}
-	<div use:portal={`#${LOOK_TARGET}`}>
-		<InstanceEditor bind:instance={slot} />
+{#if slot && inspected}
+	<div use:portal={`#${LOOK_TARGET}`} class="flex flex-col grow min-h-0">
+		{#key slot.action.uuid}
+			<InstanceEditor bind:instance={slot} {place} on:remove={clear} />
+		{/key}
 	</div>
 {/if}

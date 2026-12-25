@@ -5,6 +5,7 @@
 	import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
 
 	import { t } from "$lib/i18n";
+	import { actionCategories } from "$lib/keyPanel";
 	import { getWebserverUrl } from "$lib/ports";
 	import { copiedItem } from "$lib/propertyInspector";
 	import { localisations } from "$lib/settings";
@@ -15,6 +16,9 @@
 
 	const COLUMNS = 3;
 
+	/** Whether an action can be added to what is selected. Others are dimmed, but can still be dragged elsewhere. */
+	export let isSupported: (action: Action) => boolean = () => true;
+
 	/** Fires "add" when an action is chosen by clicking it instead of dragging it. */
 	const dispatch = createEventDispatcher<{ add: Action }>();
 
@@ -22,6 +26,7 @@
 	let plugins: any[] = [];
 	export async function reload() {
 		categories = await invoke("get_categories");
+		$actionCategories = Object.fromEntries(Object.entries(categories).flatMap(([name, { actions }]) => actions.map(({ uuid }) => [uuid, name])));
 		plugins = await invoke("list_plugins");
 	}
 	reload();
@@ -135,6 +140,7 @@
 					{#each actions as action, i}
 						<div
 							class="flex flex-col items-center gap-2 min-w-0 px-1.5 py-3 text-center bg-neutral-700 hover:bg-neutral-600 transition-colors rounded-2xl cursor-grab active:cursor-grabbing"
+							class:opacity-40={!isSupported(action)}
 							draggable="true"
 							title={$localisations?.[action.plugin]?.[action.uuid]?.Tooltip ?? action.tooltip}
 							role="option"

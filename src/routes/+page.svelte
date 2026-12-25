@@ -114,7 +114,7 @@
 				{/if}
 			</div>
 
-			<KeyPanel {device} bind:profile={selectedProfiles[selectedDevice]} on:add={addAction} />
+			<KeyPanel {device} {devices} bind:profile={selectedProfiles[selectedDevice]} on:add={addAction} />
 		</div>
 
 		{#key selectedDevice}
