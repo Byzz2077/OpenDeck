@@ -61,9 +61,12 @@ pub async fn get_devices() -> dashmap::DashMap<String, DeviceInfo> {
 /// Read an image file and return it as a data URL, as the frontend only receives the path of a file dropped on Linux.
 #[command]
 pub async fn read_image_file(path: String) -> Result<String, Error> {
+	image_data_url(std::path::Path::new(&path))
+}
+
+pub fn image_data_url(file_path: &std::path::Path) -> Result<String, Error> {
 	use base64::Engine;
 
-	let file_path = std::path::Path::new(&path);
 	let mime = match file_path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase().as_str() {
 		"png" => "image/png",
 		"jpg" | "jpeg" | "jpe" => "image/jpeg",
@@ -77,7 +80,7 @@ pub async fn read_image_file(path: String) -> Result<String, Error> {
 		_ => return Err(Error::new("not an image file".to_owned())),
 	};
 
-	let bytes = tokio::fs::read(file_path).await?;
+	let bytes = std::fs::read(file_path)?;
 	if bytes.len() > 20 * 1024 * 1024 {
 		return Err(Error::new("file too large".to_owned()));
 	}

@@ -3,6 +3,8 @@ use super::Error;
 use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context, config_dir};
 use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_profile_now};
 
+use std::path::Path;
+
 use tauri::{AppHandle, Emitter, Manager, command};
 use tokio::fs::remove_dir_all;
 
@@ -73,6 +75,67 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 
 		Ok(slot)
 	}
+}
+
+/// Copies the picture and title that the user has chosen, along with how they are shown.
+fn keep_look(from: &ActionInstance, to: &mut ActionInstance) {
+	let images_dir = instance_images_dir(&from.context);
+	for (index, state) in to.states.iter_mut().enumerate() {
+		let Some(old) = from.states.get(index).or(from.states.last()) else { return };
+		if let Some(image) = &old.image_override {
+			// The file belongs to the previous instance, and is written again once the new one is saved.
+			state.image_override = if Path::new(image).starts_with(&images_dir) {
+				super::image_data_url(Path::new(image)).ok()
+			} else {
+				Some(image.clone())
+			};
+			state.image_scale = old.image_scale;
+			state.background_colour = old.background_colour.clone();
+		}
+		if old.text_override.as_ref().is_some_and(|text| !text.is_empty()) {
+			*state = ActionState {
+				image: state.image.clone(),
+				image_override: state.image_override.clone(),
+				image_scale: state.image_scale,
+				background_colour: state.background_colour.clone(),
+				name: state.name.clone(),
+				text: state.text.clone(),
+				..old.clone()
+			};
+		}
+	}
+}
+
+/// Put an action in a slot in place of the one it has. The picture and title are kept if the user has chosen them.
+#[command]
+pub async fn replace_instance(app: AppHandle, action: Action, context: Context) -> Result<Option<ActionInstance>, Error> {
+	if !action.controllers.contains(&context.controller) {
+		return Ok(None);
+	}
+
+	let Some(old) = get_slot(&context, &acquire_locks().await).await?.clone() else {
+		return create_instance(app, action, context).await;
+	};
+	// The files of the look have to be read before the instance they belong to is removed.
+	let mut look = old.clone();
+	look.states = action.states.clone();
+	keep_look(&old, &mut look);
+
+	remove_instance(old.context.clone()).await?;
+	if create_instance(app, action, context.clone()).await?.is_none() {
+		return Ok(None);
+	}
+
+	let mut locks = acquire_locks_mut().await;
+	let slot = get_slot_mut(&context, &mut locks).await?;
+	if let Some(instance) = slot {
+		// The plugin may have changed the state in the meantime, so only the chosen parts are replaced.
+		look.context = instance.context.clone();
+		keep_look(&look, instance);
+	}
+	let slot = slot.clone();
+	save_profile_now(&context.device, &mut locks).await?;
+	Ok(slot)
 }
 
 fn instance_images_dir(context: &ActionContext) -> std::path::PathBuf {

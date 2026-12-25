@@ -49,7 +49,7 @@
 	"key_panel.add_step": "Add a step",
 	"key_panel.back": "Back",
 	"key_panel.change": "Change",
-	"key_panel.change.hint": "Replaces the action, its settings and its look.",
+	"key_panel.change.hint": "Your picture and title stay, the settings are replaced.",
 	"key_panel.edit_steps": "Edit steps",
 	"key_panel.label": "Selected key",
 	"key_panel.no_settings": "This action has no settings.",

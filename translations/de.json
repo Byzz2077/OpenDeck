@@ -49,7 +49,7 @@
 	"key_panel.add_step": "Schritt hinzufügen",
 	"key_panel.back": "Zurück",
 	"key_panel.change": "Ändern",
-	"key_panel.change.hint": "Ersetzt die Aktion, ihre Einstellungen und ihr Aussehen.",
+	"key_panel.change.hint": "Bild und Titel bleiben, die Einstellungen werden ersetzt.",
 	"key_panel.edit_steps": "Schritte bearbeiten",
 	"key_panel.label": "Ausgewählte Taste",
 	"key_panel.no_settings": "Diese Aktion hat keine Einstellungen.",

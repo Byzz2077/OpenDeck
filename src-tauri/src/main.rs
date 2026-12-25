@@ -86,6 +86,7 @@ async fn main() {
 			frontend::get_fonts,
 			frontend::instances::create_instance,
 			frontend::instances::move_instance,
+			frontend::instances::replace_instance,
 			frontend::instances::remove_instance,
 			frontend::instances::set_state,
 			frontend::instances::set_instance_settings,

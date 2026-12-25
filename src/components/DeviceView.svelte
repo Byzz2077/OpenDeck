@@ -27,8 +27,9 @@
 
 	// Creating or moving an instance sends willAppear to its plugin before the backend replies.
 	// If the plugin sets its image or title straight away, that update_state event can arrive first,
-	// and the reply still holds the instance as it was before the change. Prefer the newest update_state.
-	async function withLatestState(destination: Context, request: InstanceRequest): Promise<ActionInstance | null> {
+	// and the reply still holds the instance as it was before the change. Prefer the newest update_state,
+	// except for requests that read the instance again before they reply.
+	async function withLatestState(destination: Context, request: InstanceRequest, preferResponse = false): Promise<ActionInstance | null> {
 		const target = `${destination.device}.${destination.profile}.${destination.controller}.${destination.position}.0`;
 		let latest: ActionInstance | null = null;
 
@@ -38,7 +39,7 @@
 
 		try {
 			const response = await request();
-			return response && latest ? latest : response;
+			return response && latest && !preferResponse ? latest : response;
 		} finally {
 			unlisten();
 		}
@@ -88,16 +89,18 @@
 	export async function addAction(action: Action, destination: Context) {
 		if (!action.controllers.includes(destination.controller)) return;
 		const slots = slotsOf(profile, destination.controller);
-		const existing = slots[destination.position];
-		if (existing) {
-			await invoke("remove_instance", { context: existing.context });
+		const replace = slots[destination.position] != null;
+		if (replace) {
+			// The property inspector of the previous action has to go first, as the new instance has the same context.
 			slots[destination.position] = null;
 			profile = profile;
 			$inspectedInstance = destination;
 			await tick();
 		}
-		await handlePaste({ type: "action", action }, destination);
-		const created = slotsOf(profile, destination.controller)[destination.position];
+		const create: InstanceRequest = () => invoke(replace ? "replace_instance" : "create_instance", { context: destination, action });
+		const created = await withLatestState(destination, create, replace);
+		slots[destination.position] = created;
+		profile = profile;
 		if (created) $inspectedInstance = created.context;
 	}
 
