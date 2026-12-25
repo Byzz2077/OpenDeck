@@ -1,13 +1,23 @@
 use super::Error;
 
 use crate::shared::DEVICES;
-use crate::store::profiles::{PROFILE_STORES, acquire_locks_mut, get_device_profiles, save_profile_now};
+use crate::store::profiles::{PROFILE_STORES, acquire_locks, acquire_locks_mut, get_device_profiles, save_profile_now};
 
 use tauri::{AppHandle, Emitter, Manager, command};
 
 #[command]
 pub fn get_profiles(device: &str) -> Result<Vec<String>, Error> {
 	Ok(get_device_profiles(device)?)
+}
+
+#[command]
+pub async fn get_profile(device: String, id: String) -> Result<crate::shared::Profile, Error> {
+	let locks = acquire_locks().await;
+	let Some(device) = DEVICES.get(&device) else {
+		return Err(Error::new(format!("device {device} not found")));
+	};
+
+	Ok(locks.profile_stores.read_profile(&device, &id)?)
 }
 
 #[command]

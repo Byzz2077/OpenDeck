@@ -85,6 +85,34 @@ impl ProfileStores {
 		}
 	}
 
+	/// Read a profile without activating it.
+	///
+	/// Unlike `get_profile_store_mut`, this never creates, modifies or saves the profile. In particular, it does not
+	/// discard instances of missing plugins, so it is safe to use on profiles that the user has not opened.
+	pub fn read_profile(&self, device: &DeviceInfo, id: &str) -> Result<Profile, anyhow::Error> {
+		let canonical_id = Self::canonical_id(&device.id, id);
+		if let Some(store) = self.stores.get(&canonical_id) {
+			return Ok(store.value.clone());
+		}
+		if !get_device_profiles(&device.id)?.iter().any(|v| v == id) {
+			return Err(anyhow!("profile not found"));
+		}
+
+		let default = Profile {
+			id: id.to_owned(),
+			keys: Vec::new(),
+			sliders: Vec::new(),
+			infobars: Vec::new(),
+
+			stale: false,
+		};
+		let mut profile = Store::new_concurrent(&canonical_id, &config_dir().join("profiles"), default).value;
+		profile.keys.resize((device.rows * device.columns + device.touchpoints) as usize, None);
+		profile.sliders.resize(device.encoders as usize, None);
+		profile.infobars.resize(device.infobars as usize, None);
+		Ok(profile)
+	}
+
 	pub fn remove_profile(&mut self, device: &str, id: &str) {
 		self.stores.remove(&Self::canonical_id(device, id));
 	}
