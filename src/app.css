@@ -198,10 +198,10 @@ input[type="range"] {
 	--accent: #b9a7ff;
 }
 
-/* The surface behind the deck, tinted with the colour of the profile and with a darker floor for the deck to stand on. */
+/* The surface behind the deck, tinted with the colour of the profile. */
 .stage {
 	background-color: var(--stage);
-	background-image: radial-gradient(ellipse 46% 21% at 32% 74%, rgb(0 0 0 / 0.17) 99.5%, transparent 100%);
+	isolation: isolate;
 	transition: background-color 0.35s;
 }
 
@@ -265,6 +265,21 @@ input[type="range"] {
 .settings-group h3 {
 	font-size: 1.125rem;
 	font-weight: 700;
+}
+
+/* A darker floor for the deck to stand on. It belongs to the deck, so that it moves and scales with it. */
+.deck-floor {
+	position: relative;
+}
+
+.deck-floor::before {
+	content: "";
+	position: absolute;
+	z-index: -1;
+	inset: 60% -36% -36%;
+	border-radius: 50%;
+	background: rgb(0 0 0 / 0.17);
+	pointer-events: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

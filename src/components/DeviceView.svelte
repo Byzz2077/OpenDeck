@@ -206,7 +206,7 @@
 {#key device}
 	<span id="grid-description" class="sr-only">{$t("device_view.grid_description")}</span>
 	<div
-		class="flex grow min-h-0"
+		class="flex grow min-h-0 outline-none"
 		class:overflow-auto={fit < MIN_ZOOM}
 		class:hidden={$inspectedParentAction || selectedDevice != device.id}
 		role="grid"
@@ -220,7 +220,7 @@
 		on:keydown|capture={handleGridKeydown}
 		on:focusin={handleGridFocusin}
 	>
-		<div class="shrink-0 w-fit m-auto rounded-[2.25rem] bg-deck shadow-deck" style:padding="{DECK_PADDING}px" style:zoom role="presentation">
+		<div class="deck-floor shrink-0 w-fit m-auto rounded-[2.25rem] bg-deck shadow-deck" style:padding="{DECK_PADDING}px" style:zoom role="presentation">
 			<div class="flex flex-col" role="rowgroup">
 				{#each { length: device.rows } as _, r}
 					<div class="flex flex-row" role="row">
