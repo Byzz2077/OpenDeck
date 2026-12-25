@@ -65,9 +65,8 @@
 			"States": [{ "Image": "actionDefaultImage" }],
 			"Controllers": ["Keypad", "Encoder"],
 			"SupportedInMultiActions": true,
-			"Tooltip": "Switch the selected profile",
-			"UUID": "com.amansprojects.starterpack.switchprofile",
-			"PropertyInspectorPath": "propertyInspector/switchProfile.html"
+			"Tooltip": "Switch to another profile, or to a second one when held",
+			"UUID": "com.amansprojects.starterpack.switchprofile"
 		},
 		{
 			"Icon": "icons/deviceBrightness",

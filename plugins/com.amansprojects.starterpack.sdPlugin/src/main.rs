@@ -36,20 +36,6 @@ impl global_events::GlobalEventHandler for GlobalEventHandler {
 
 		Ok(())
 	}
-
-	async fn device_did_connect(
-		&self,
-		_event: global_events::DeviceDidConnectEvent,
-	) -> OpenActionResult<()> {
-		switch_profile::update_devices().await
-	}
-
-	async fn device_did_disconnect(
-		&self,
-		_event: global_events::DeviceDidDisconnectEvent,
-	) -> OpenActionResult<()> {
-		switch_profile::update_devices().await
-	}
 }
 
 #[tokio::main]
