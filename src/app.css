@@ -15,15 +15,15 @@
 	--color-neutral-700: #34313a;
 	--color-neutral-800: #1c1b1e;
 	--color-neutral-900: #232126;
-	--color-neutral-950: #29272d;
+	--color-neutral-950: #141316;
 
 	--color-blue-400: #cabdff;
 	--color-blue-500: #b9a7ff;
 
-	--color-deck: #e4e2e7;
-	--color-deck-edge: #c3c0c9;
-	--color-deck-touch: #cbc7d2;
+	--color-deck: #2c2a31;
+	--color-deck-touch: #45414e;
 	--color-key: #111013;
+	--shadow-deck: inset 0 2px 0 #4b4754, inset 0 -7px 0 #18171b, 0 18px 28px rgb(0 0 0 / 0.38);
 }
 
 *,
@@ -52,7 +52,7 @@ input[type="color"] {
 input[type="radio"],
 input[type="checkbox"],
 input[type="range"] {
-	accent-color: var(--color-blue-500);
+	accent-color: var(--accent);
 }
 
 .select-wrapper {
@@ -81,7 +81,7 @@ input[type="range"] {
 
 .select-device-wrapper select {
 	@apply appearance-none;
-	@apply max-w-full truncate font-medium text-neutral-400;
+	@apply max-w-full truncate font-semibold text-neutral-200;
 	@apply cursor-pointer;
 }
 
@@ -175,4 +175,24 @@ input[type="range"] {
 }
 .plugin-readme .markdown-alert-caution > .markdown-alert-title {
 	color: #e5534b;
+}
+
+:root {
+	--stage: #352e52;
+	--accent: #b9a7ff;
+}
+
+/* The surface behind the deck, tinted with the colour of the profile and with a darker floor for the deck to stand on. */
+.stage {
+	background-color: var(--stage);
+	background-image: radial-gradient(ellipse 46% 21% at 32% 74%, rgb(0 0 0 / 0.17) 99.5%, transparent 100%);
+	transition: background-color 0.35s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	::before,
+	::after {
+		transition: none !important;
+	}
 }

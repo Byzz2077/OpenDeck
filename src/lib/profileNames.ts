@@ -1,4 +1,4 @@
-export type ProfilePage = { id: string; label: string };
+export type ProfilePage = { id: string; label: string; number: number };
 export type ProfileGroup = { name: string; pages: ProfilePage[] };
 export type ProfileSection = { folder: string; groups: ProfileGroup[] };
 
@@ -47,7 +47,7 @@ export function groupProfiles(ids: string[]): ProfileSection[] {
 			groups: [...groups]
 				.map(([key, entries]) => ({
 					name: entries.length == 1 ? displayName(entries[0].id) : key,
-					pages: entries.sort((a, b) => a.page - b.page).map(({ id, page, word }) => ({ id, label: page ? `${word} ${page}` : key })),
+					pages: entries.sort((a, b) => a.page - b.page).map(({ id, page, word }) => ({ id, label: page ? `${word} ${page}` : key, number: page })),
 				}))
 				.sort((a, b) => (a.pages[0].id == "Default" ? -1 : b.pages[0].id == "Default" ? 1 : a.name.localeCompare(b.name))),
 		}));

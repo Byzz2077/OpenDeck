@@ -5,16 +5,15 @@
 	import Browsers from "phosphor-svelte/lib/Browsers";
 	import Copy from "phosphor-svelte/lib/Copy";
 	import FloppyDisk from "phosphor-svelte/lib/FloppyDisk";
-	import House from "phosphor-svelte/lib/House";
 	import Pencil from "phosphor-svelte/lib/Pencil";
 	import Trash from "phosphor-svelte/lib/Trash";
 	import Popup from "./Popup.svelte";
+	import ProfilePreview from "./ProfilePreview.svelte";
 
 	import { t } from "$lib/i18n";
-	import { profileIcons, rememberIcons } from "$lib/profileIcons";
-	import { groupProfiles } from "$lib/profileNames";
-	import { inspectedInstance } from "$lib/propertyInspector";
-	import { getImage } from "$lib/rendererHelper";
+	import { groupProfiles, type ProfileSection } from "$lib/profileNames";
+	import { loadPreviews, profilePreviews, updatePreview } from "$lib/profilePreviews";
+	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
@@ -48,10 +47,14 @@
 			return;
 		}
 		const seq = ++switchSeq;
+		const previous = profile?.id;
 		await invoke("set_selected_profile", { device: device.id, id });
 		const selected: Profile = await invoke("get_selected_profile", { device: device.id });
 		if (seq != switchSeq) return;
+		// The open multi or toggle action belongs to the previous profile.
+		if (previous != id) $inspectedParentAction = null;
 		profile = selected;
+		if (previous && previous != id) loadPreviews(device.id, [previous]);
 
 		let folder = id.includes("/") ? id.split("/")[0] : "";
 		if (folders[folder]) {
@@ -189,73 +192,65 @@
 		}
 	}
 
+	export let sections: ProfileSection[] = [];
 	$: sections = groupProfiles(Object.values(folders).flat());
-	$: if (profile) rememberIcons(profile);
+
+	// Folders are reassigned on every profile switch, so only reload everything if the list of profiles has changed.
+	let previewedIds = "";
+	$: {
+		const ids = Object.values(folders).flat();
+		if (ids.join("\n") != previewedIds) {
+			previewedIds = ids.join("\n");
+			loadPreviews(device.id, ids);
+		}
+	}
+	$: if (profile) updatePreview(device.id, profile);
+
+	/** Opens a profile and waits until it has been loaded, unlike `setProfile`, which may return early. */
+	export async function openProfile(id: string) {
+		if (profile?.id == id) return;
+		oldValue = value = id;
+		await setProfile(id);
+	}
 </script>
 
-<nav class="flex flex-col grow min-h-0" aria-label={$t("profile_manager.label")}>
-	<div class="flex flex-row justify-between items-center pl-3 pr-1 pb-2">
-		<h2 class="font-semibold text-lg text-neutral-200 first-letter:uppercase">{$t("profile_manager.profiles")}</h2>
-		<button
-			class="p-2 text-neutral-300 hover:bg-neutral-700 transition-colors rounded-lg"
-			on:click={() => (showPopup = true)}
-			title={$t("profile_manager.edit")}
-			aria-label={$t("profile_manager.edit")}
-		>
-			<Pencil size="18" />
-		</button>
-	</div>
-
-	<div class="flex flex-col grow gap-1 overflow-auto">
-		{#each sections as { folder, groups } (folder)}
-			{#if folder}
-				<h3 class="px-3 pt-3 pb-1 text-sm font-medium text-neutral-400">{folder}</h3>
-			{/if}
-			{#each groups as { name, pages } (pages[0].id)}
-				{@const active = pages.some(({ id }) => id == value)}
-				{@const icon = pages.map(({ id }) => $profileIcons[device.id]?.[id]).find((image) => image)}
-				<div class="shrink-0 rounded-xl" class:bg-neutral-700={active}>
-					<button
-						class="flex flex-row items-center gap-3 w-full px-3 py-2 text-left font-medium text-neutral-200 hover:bg-neutral-700 transition-colors rounded-xl"
-						on:click={() => {
-							if (!active) value = pages[0].id;
-						}}
-						title={pages[0].id}
-						aria-current={active}
-					>
-						{#if icon}
-							<img src={getImage(icon, undefined)} alt="" class="shrink-0 w-8 h-8 object-cover bg-key rounded-lg" />
-						{:else}
-							<span class="flex shrink-0 justify-center items-center w-8 h-8 bg-neutral-600 rounded-lg" aria-hidden="true">
-								{#if pages[0].id == "Default"}
-									<House size="18" />
-								{:else}
-									{name.charAt(0)}
-								{/if}
-							</span>
-						{/if}
-						<span class="truncate">{name}</span>
-					</button>
-					{#if active && pages.length > 1}
-						<div class="grid grid-cols-2 gap-1.5 px-2 pb-2">
-							{#each pages as { id, label } (id)}
-								<button
-									class="py-2 text-sm font-medium rounded-lg transition-colors {id == value
-										? 'bg-blue-500 text-neutral-800'
-										: 'bg-neutral-600 hover:bg-neutral-500 text-neutral-200'}"
-									on:click={() => (value = id)}
-									title={id}
-									aria-pressed={id == value}
-								>
-									{label}
-								</button>
-							{/each}
-						</div>
-					{/if}
-				</div>
-			{/each}
+<nav
+	class="flex flex-row shrink-0 items-center gap-2 px-5 pt-2 pb-4 overflow-x-auto"
+	aria-label={$t("profile_manager.label")}
+	on:wheel={(event) => {
+		if (!event.deltaX) event.currentTarget.scrollLeft += event.deltaY;
+	}}
+>
+	{#each sections as { folder, groups } (folder)}
+		{#if folder}
+			<h2 class="shrink-0 pl-2 text-sm font-medium text-neutral-300">{folder}</h2>
+		{/if}
+		{#each groups as { name, pages } (pages[0].id)}
+			{@const active = pages.some(({ id }) => id == value)}
+			{@const shown = active ? value : pages[0].id}
+			<button
+				class="flex flex-row flex-1 shrink-0 items-center gap-3 min-w-fit max-w-64 p-2 pr-3 text-left font-semibold rounded-2xl transition-transform hover:-translate-y-0.5 active:scale-95 {active
+					? 'bg-(--accent) text-neutral-800'
+					: 'bg-black/35 text-neutral-200'}"
+				on:click={() => {
+					if (!active) value = pages[0].id;
+				}}
+				title={shown}
+				aria-current={active}
+			>
+				<ProfilePreview {device} profile={$profilePreviews[device.id]?.[shown]} />
+				<span class="whitespace-nowrap">{name}</span>
+			</button>
 		{/each}
-	</div>
+	{/each}
+	<button
+		class="flex shrink-0 justify-center items-center w-12 h-12 text-neutral-200 bg-black/35 hover:bg-black/50 transition-colors rounded-2xl"
+		on:click={() => (showPopup = true)}
+		title={$t("profile_manager.edit")}
+		aria-label={$t("profile_manager.edit")}
+	>
+		<Pencil size="20" />
+	</button>
 </nav>
 
 <svelte:window

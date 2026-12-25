@@ -9,11 +9,17 @@
 	import { onMount } from "svelte";
 
 	export let instance: ActionInstance;
-	export let showEditor: boolean;
 
 	let state: number = 0;
 	let bold: boolean;
 	let italic: boolean;
+
+	const ALIGNMENTS = ["top", "middle", "bottom"] as const;
+	const TEXT_COLOURS = ["#FFFFFF", "#FFD84A", "#FF9EC4", "#7CC8FF", "#7FE0B8", "#FF9A94", "#000000"];
+
+	function setStyle(newBold: boolean, newItalic: boolean) {
+		instance.states[state].style = newBold && newItalic ? "Bold Italic" : newBold ? "Bold" : newItalic ? "Italic" : "Regular";
+	}
 
 	let fonts: string[] = [];
 	onMount(async () => {
@@ -22,7 +28,6 @@
 
 	let fileInput: HTMLInputElement;
 	let solidColourInput: HTMLInputElement;
-	let backgroundColourInput: HTMLInputElement;
 
 	function adjustImageScale(delta: number) {
 		const next = (instance.states[state].image_scale || 100) + delta;
@@ -96,120 +101,75 @@
 	$: renderImage(canvas, null, instance.states[state], instance.action.states[state]?.image ?? instance.action.icon, false, false, true, false, false, 0);
 </script>
 
-<svelte:window
-	on:keydown={(event) => {
-		if (event.key == "Escape") showEditor = false;
-	}}
-/>
-
-<div class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 p-2 text-neutral-300 bg-neutral-700 border border-neutral-600 rounded-lg z-10">
-	<div class="flex flex-row">
-		<div class="select-wrapper m-1 w-full">
-			<select class="w-full bg-neutral-600! border-neutral-500!" bind:value={state} aria-label={$t("instance_editor.state")}>
-				{#each instance.states as _, i}
-					<option value={i}>{$t("instance_editor.state.n", { n: i + 1 })}</option>
-				{/each}
-			</select>
+<div class="flex flex-col gap-5 pb-2 text-neutral-200">
+	{#if instance.states.length > 1}
+		<div class="flex flex-row gap-1 p-1 bg-neutral-700 rounded-2xl" role="group" aria-label={$t("instance_editor.state")}>
+			{#each instance.states as _, i}
+				<button
+					class="grow h-10 px-2 font-medium rounded-xl {state == i ? 'bg-neutral-200 text-neutral-800' : ''}"
+					on:click={() => (state = i)}
+					aria-pressed={state == i}
+				>
+					{instance.states.length > 3 ? i + 1 : $t("instance_editor.state.n", { n: i + 1 })}
+				</button>
+			{/each}
 		</div>
-		<button class="ml-2 mr-1 float-right text-xl text-neutral-300" on:click={() => (showEditor = false)} aria-label={$t("settings.close")}>✕</button>
-	</div>
-	<div class="flex flex-row mx-1">
-		<div class="flex flex-col justify-center items-center mt-2 mb-1">
-			<button
-				data-drop-icon
-				class="rounded-md transition-shadow"
-				class:ring-2={dragActive}
-				class:ring-blue-500={dragActive}
-				on:click={(event) => {
-					if (event.ctrlKey) return;
-					fileInput.click();
-				}}
-				on:dragover={(event) => {
-					event.preventDefault();
-					if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-				}}
-				on:drop={handleDrop}
-				on:contextmenu={(event) => {
-					event.preventDefault();
-					if (instance.states[state].image_override) instance.states[state].image_override = null;
-					// Support further resetting the base image to the manifest value as a migration path
-					// for profiles where the base image and user override image were indistinguishable.
-					else instance.states[state].image = instance.action.states[state]?.image ?? instance.action.icon;
-				}}
-				title={$t("instance_editor.image.hint")}
-				aria-label={$t("instance_editor.image.hint")}
-			>
-				<canvas
-					bind:this={canvas}
-					class="bg-black border border-neutral-600 rounded-xl cursor-pointer"
-					width={144}
-					height={144}
-					style={`transform: scale(${128 / 144}); margin: ${(128 - 144) / 2}px;`}
-					aria-label={$t("instance_editor.image.n", { n: state + 1 })}
-				/>
-			</button>
-			<div class="flex flex-row items-center justify-center mt-1 space-x-1 text-neutral-300">
+	{/if}
+
+	<div class="flex flex-row items-center gap-4">
+		<button
+			data-drop-icon
+			class="shrink-0 w-28 h-28 overflow-hidden bg-key rounded-3xl transition-shadow"
+			class:ring-4={dragActive}
+			class:ring-(--accent)={dragActive}
+			on:click={(event) => {
+				if (event.ctrlKey) return;
+				fileInput.click();
+			}}
+			on:dragover={(event) => {
+				event.preventDefault();
+				if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+			}}
+			on:drop={handleDrop}
+			on:contextmenu={(event) => {
+				event.preventDefault();
+				if (instance.states[state].image_override) instance.states[state].image_override = null;
+				// Support further resetting the base image to the manifest value as a migration path
+				// for profiles where the base image and user override image were indistinguishable.
+				else instance.states[state].image = instance.action.states[state]?.image ?? instance.action.icon;
+			}}
+			title={$t("instance_editor.image.hint")}
+			aria-label={$t("instance_editor.image.hint")}
+		>
+			<canvas bind:this={canvas} class="w-full h-full" width={144} height={144} aria-label={$t("instance_editor.image.n", { n: state + 1 })} />
+		</button>
+
+		<div class="flex flex-col grow gap-2 min-w-0">
+			<div class="flex flex-row items-center justify-between p-1 bg-neutral-700 rounded-2xl">
 				<button
 					on:click={() => adjustImageScale(-10)}
-					class="w-6 h-6 text-sm bg-neutral-600 hover:bg-neutral-500 transition-colors border border-neutral-500 rounded-md"
+					class="w-10 h-9 text-lg hover:bg-neutral-600 transition-colors rounded-xl"
 					title={$t("instance_editor.image.scale.decrease")}
-					aria-label={$t("instance_editor.image.scale.decrease")}
+					aria-label={$t("instance_editor.image.scale.decrease")}>−</button
 				>
-					-
-				</button>
-				<span class="min-w-12 text-center text-xs tabular-nums">
-					{instance.states[state].image_scale || 100}%
-				</span>
+				<span class="font-medium tabular-nums">{instance.states[state].image_scale || 100}%</span>
 				<button
 					on:click={() => adjustImageScale(10)}
-					class="w-6 h-6 text-sm bg-neutral-600 hover:bg-neutral-500 transition-colors border border-neutral-500 rounded-md"
+					class="w-10 h-9 text-lg hover:bg-neutral-600 transition-colors rounded-xl"
 					title={$t("instance_editor.image.scale.increase")}
-					aria-label={$t("instance_editor.image.scale.increase")}
+					aria-label={$t("instance_editor.image.scale.increase")}>+</button
 				>
-					+
-				</button>
 			</div>
-			<button
-				on:click={() => backgroundColourInput.click()}
-				on:focus={() => {
-					if (navigator.userAgent.toLowerCase().includes("mac")) backgroundColourInput.className = "";
-				}}
-				on:mouseover={() => {
-					if (navigator.userAgent.toLowerCase().includes("mac")) backgroundColourInput.className = "";
-				}}
-				on:blur={() => {
-					if (navigator.userAgent.toLowerCase().includes("mac")) backgroundColourInput.className = "absolute invisible w-0 h-0";
-				}}
-				on:mouseleave={() => {
-					if (navigator.userAgent.toLowerCase().includes("mac")) backgroundColourInput.className = "absolute invisible w-0 h-0";
-				}}
-				class="mt-1 px-0.5 text-sm text-neutral-300 bg-neutral-600 hover:bg-neutral-500 transition-colors border border-neutral-500 rounded-lg"
-			>
+			<label class="editor-button">
+				<input type="color" bind:value={instance.states[state].background_colour} class="colour-input" />
 				{$t("instance_editor.background")}
-				<input bind:this={backgroundColourInput} type="color" bind:value={instance.states[state].background_colour} class="absolute invisible w-0 h-0" />
-			</button>
-			<button
-				on:click={() => solidColourInput.click()}
-				on:focus={() => {
-					if (navigator.userAgent.toLowerCase().includes("mac")) solidColourInput.className = "";
-				}}
-				on:mouseover={() => {
-					if (navigator.userAgent.toLowerCase().includes("mac")) solidColourInput.className = "";
-				}}
-				on:blur={() => {
-					if (navigator.userAgent.toLowerCase().includes("mac")) solidColourInput.className = "absolute invisible w-0 h-0";
-				}}
-				on:mouseleave={() => {
-					if (navigator.userAgent.toLowerCase().includes("mac")) solidColourInput.className = "absolute invisible w-0 h-0";
-				}}
-				class="mt-1 px-0.5 text-sm text-neutral-300 bg-neutral-600 hover:bg-neutral-500 transition-colors border border-neutral-500 rounded-lg"
-			>
-				{$t("instance_editor.solid_colour")}
+			</label>
+			<label class="editor-button">
 				<input
 					bind:this={solidColourInput}
 					type="color"
-					class="absolute invisible w-0 h-0"
-					value="#FFFFFE"
+					class="colour-input"
+					value="#fffffe"
 					on:change={() => {
 						const canvas = document.createElement("canvas");
 						canvas.width = 1;
@@ -221,7 +181,8 @@
 						instance.states[state].image_override = canvas.toDataURL("image/png");
 					}}
 				/>
-			</button>
+				{$t("instance_editor.solid_colour")}
+			</label>
 		</div>
 		<input
 			bind:this={fileInput}
@@ -244,102 +205,152 @@
 				reader.readAsDataURL(fileInput.files[0]);
 			}}
 		/>
+	</div>
 
-		<div class="flex flex-col justify-center pl-4 pr-2 pt-4 pb-2 space-y-2">
-			<div class="flex flex-row items-center space-x-2">
-				<label for="editor-text">{$t("instance_editor.text")}</label>
-				<textarea
-					bind:value={instance.states[state].text_override}
-					placeholder={instance.states[state].text}
-					rows="1"
-					class="w-full px-1 text-neutral-300 bg-neutral-600 border border-neutral-500 rounded-lg resize-none"
-					id="editor-text"
-				/>
-			</div>
-			<div class="flex flex-row items-center">
-				<label for="editor-colour" class="mr-2">{$t("instance_editor.colour")}</label>
-				<input
-					type="color"
-					bind:value={instance.states[state].colour}
-					class="mr-2 px-0.5 bg-neutral-600 border border-neutral-500 rounded-lg"
-					id="editor-colour"
-				/>
-				<label for="editor-show" class="mr-2">{$t("instance_editor.show")}</label>
-				<input type="checkbox" bind:checked={instance.states[state].show} class="mr-4 mt-1 scale-125" id="editor-show" />
-				<select bind:value={instance.states[state].alignment} class="px-1! py-0.5!" aria-label={$t("instance_editor.alignment")}>
-					<option value="top">{$t("instance_editor.alignment.top")}</option>
-					<option value="middle">{$t("instance_editor.alignment.middle")}</option>
-					<option value="bottom">{$t("instance_editor.alignment.bottom")}</option>
-				</select>
-			</div>
-			<div class="flex flex-row items-center">
-				<label for="editor-stroke" class="mr-2">{$t("instance_editor.stroke")}</label>
-				<input
-					type="color"
-					bind:value={instance.states[state].stroke_colour}
-					class="mr-2 px-0.5 bg-neutral-600 border border-neutral-500 rounded-lg"
-					id="editor-stroke"
-				/>
-				<label for="editor-outline" class="mr-2">{$t("instance_editor.outline")}</label>
-				<input
-					type="number"
-					bind:value={instance.states[state].stroke_size}
-					class="px-0.5 w-14 text-neutral-300 bg-neutral-600 border border-neutral-500 rounded-lg"
-					id="editor-outline"
-				/>
-			</div>
-			<div class="flex flex-row items-center">
-				<label for="editor-font" class="mr-2">{$t("instance_editor.font")}</label>
-				<input
-					list="families"
-					bind:value={instance.states[state].family}
-					placeholder={$t("instance_editor.font.placeholder")}
-					class="w-full px-1 text-neutral-300 bg-neutral-600 border border-neutral-500 rounded-lg"
-					id="editor-font"
-				/>
-				<datalist id="families">
-					<option value="Liberation Sans">Liberation Sans</option>
-					<option value="Archivo Black">Archivo Black</option>
-					<option value="Comic Neue">Comic Neue</option>
-					<option value="Courier Prime">Courier Prime</option>
-					<option value="Tinos">Tinos</option>
-					<option value="Anton">Anton</option>
-					<option value="Liberation Serif">Liberation Serif</option>
-					<option value="Open Sans">Open Sans</option>
-					<option value="Fira Sans">Fira Sans</option>
-					<option disabled>──────────</option>
-					{#each fonts as font}
-						<option value={font}>{font}</option>
-					{/each}
-				</datalist>
-			</div>
-			<div class="flex flex-row items-center">
-				<label for="editor-bold" class="mr-3 font-bold">B</label>
-				<input
-					type="checkbox"
-					bind:checked={bold}
-					on:change={() => (instance.states[state].style = bold && italic ? "Bold Italic" : bold ? "Bold" : italic ? "Italic" : "Regular")}
-					class="mr-4 mt-1 scale-125"
-					id="editor-bold"
-				/>
-				<label for="editor-italic" class="mr-3 italic">I</label>
-				<input
-					type="checkbox"
-					bind:checked={italic}
-					on:change={() => (instance.states[state].style = bold && italic ? "Bold Italic" : bold ? "Bold" : italic ? "Italic" : "Regular")}
-					class="mr-4 mt-1 scale-125"
-					id="editor-italic"
-				/>
-				<label for="editor-underline" class="mr-3 underline">U</label>
-				<input type="checkbox" bind:checked={instance.states[state].underline} class="mr-4 mt-1 scale-125" id="editor-underline" />
-				<label for="editor-size" class="mr-2">{$t("instance_editor.font.size")}</label>
-				<input
-					type="number"
-					bind:value={instance.states[state].size}
-					class="px-0.5 w-14 text-neutral-300 bg-neutral-600 border border-neutral-500 rounded-lg"
-					id="editor-size"
-				/>
-			</div>
+	<div class="flex flex-col gap-2">
+		<div class="flex flex-row justify-between items-center">
+			<label for="editor-text" class="text-neutral-400">{$t("instance_editor.text")}</label>
+			<label class="flex flex-row items-center gap-2 text-neutral-400">
+				{$t("instance_editor.show")}
+				<input type="checkbox" bind:checked={instance.states[state].show} class="w-5 h-5" id="editor-show" />
+			</label>
+		</div>
+		<textarea
+			bind:value={instance.states[state].text_override}
+			placeholder={instance.states[state].text}
+			rows="2"
+			class="w-full px-4 py-2.5 bg-neutral-700 rounded-2xl resize-none"
+			id="editor-text"
+		/>
+	</div>
+
+	<div class="flex flex-col gap-2">
+		<span class="text-neutral-400">{$t("instance_editor.alignment")}</span>
+		<div class="grid grid-cols-3 gap-2" role="group" aria-label={$t("instance_editor.alignment")}>
+			{#each ALIGNMENTS as alignment}
+				{@const chosen = instance.states[state].alignment == alignment}
+				<button
+					class="flex justify-center h-16 p-2.5 rounded-2xl {chosen ? 'bg-(--accent)' : 'bg-neutral-700 hover:bg-neutral-600'}"
+					class:items-start={alignment == "top"}
+					class:items-center={alignment == "middle"}
+					class:items-end={alignment == "bottom"}
+					on:click={() => (instance.states[state].alignment = alignment)}
+					title={$t(`instance_editor.alignment.${alignment}`)}
+					aria-label={$t(`instance_editor.alignment.${alignment}`)}
+					aria-pressed={chosen}
+				>
+					<span class="w-9 h-1.5 rounded-full {chosen ? 'bg-neutral-800' : 'bg-neutral-300'}"></span>
+				</button>
+			{/each}
 		</div>
 	</div>
+
+	<div class="flex flex-col gap-2">
+		<span class="text-neutral-400">{$t("instance_editor.colour")}</span>
+		<div class="flex flex-row flex-wrap items-center gap-2" role="group" aria-label={$t("instance_editor.colour")}>
+			{#each TEXT_COLOURS as colour}
+				{@const chosen = instance.states[state].colour.toUpperCase() == colour}
+				<button
+					class="w-8 h-8 border border-neutral-500 rounded-full"
+					class:ring-2={chosen}
+					class:ring-offset-2={chosen}
+					class:ring-neutral-200={chosen}
+					class:ring-offset-neutral-900={chosen}
+					style:background={colour}
+					on:click={() => (instance.states[state].colour = colour)}
+					aria-label={colour}
+					aria-pressed={chosen}
+				></button>
+			{/each}
+			<input type="color" bind:value={instance.states[state].colour} class="colour-input" id="editor-colour" aria-label={$t("instance_editor.colour")} />
+		</div>
+	</div>
+
+	<div class="flex flex-row items-center gap-3">
+		<label for="editor-size" class="shrink-0 text-neutral-400">{$t("instance_editor.font.size")}</label>
+		<input type="range" min="6" max="48" bind:value={instance.states[state].size} class="grow min-w-0" aria-label={$t("instance_editor.font.size")} />
+		<input type="number" bind:value={instance.states[state].size} class="w-16 h-10 px-2 text-center bg-neutral-700 rounded-xl" id="editor-size" />
+	</div>
+
+	<div class="flex flex-row gap-2">
+		<input
+			list="families"
+			bind:value={instance.states[state].family}
+			placeholder={$t("instance_editor.font.placeholder")}
+			class="grow min-w-0 h-11 px-4 bg-neutral-700 rounded-2xl"
+			id="editor-font"
+			aria-label={$t("instance_editor.font")}
+		/>
+		<datalist id="families">
+			<option value="Liberation Sans">Liberation Sans</option>
+			<option value="Archivo Black">Archivo Black</option>
+			<option value="Comic Neue">Comic Neue</option>
+			<option value="Courier Prime">Courier Prime</option>
+			<option value="Tinos">Tinos</option>
+			<option value="Anton">Anton</option>
+			<option value="Liberation Serif">Liberation Serif</option>
+			<option value="Open Sans">Open Sans</option>
+			<option value="Fira Sans">Fira Sans</option>
+			<option disabled>──────────</option>
+			{#each fonts as font}
+				<option value={font}>{font}</option>
+			{/each}
+		</datalist>
+		<div class="flex flex-row shrink-0 gap-1">
+			<button class="style-button font-bold" class:chosen={bold} on:click={() => setStyle(!bold, italic)} aria-pressed={bold}>B</button>
+			<button class="style-button italic" class:chosen={italic} on:click={() => setStyle(bold, !italic)} aria-pressed={italic}>I</button>
+			<button
+				class="style-button underline"
+				class:chosen={instance.states[state].underline}
+				on:click={() => (instance.states[state].underline = !instance.states[state].underline)}
+				aria-pressed={instance.states[state].underline}>U</button
+			>
+		</div>
+	</div>
+
+	<div class="flex flex-row items-center gap-3">
+		<label for="editor-outline" class="grow text-neutral-400">{$t("instance_editor.outline")}</label>
+		<input type="color" bind:value={instance.states[state].stroke_colour} class="colour-input" id="editor-stroke" aria-label={$t("instance_editor.stroke")} />
+		<input
+			type="number"
+			min="0"
+			bind:value={instance.states[state].stroke_size}
+			class="w-16 h-10 px-2 text-center bg-neutral-700 rounded-xl"
+			id="editor-outline"
+		/>
+	</div>
 </div>
+
+<style>
+	.editor-button {
+		display: flex;
+		align-items: center;
+		gap: 0.625rem;
+		height: 2.25rem;
+		padding-inline: 0.5rem;
+		border-radius: 0.875rem;
+		background: var(--color-neutral-700);
+		font-size: 0.875rem;
+		cursor: pointer;
+	}
+
+	.colour-input {
+		flex-shrink: 0;
+		width: 2rem;
+		height: 1.5rem;
+		border-radius: 0.5rem;
+		background: none;
+	}
+
+	.style-button {
+		width: 2.75rem;
+		height: 2.75rem;
+		border-radius: 0.875rem;
+		background: var(--color-neutral-700);
+	}
+
+	.style-button.chosen {
+		background: var(--accent);
+		color: var(--color-neutral-800);
+	}
+</style>

@@ -11,6 +11,8 @@
 	import InstanceEditor from "./InstanceEditor.svelte";
 
 	import { t } from "$lib/i18n";
+	import { isSameSlot, keyPanelTab, LOOK_TARGET, parseContext } from "$lib/keyPanel";
+	import { portal } from "$lib/portal";
 	import { linkedProfile } from "$lib/profileIcons";
 	import { linkName } from "$lib/profileNames";
 	import { copiedItem, inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
@@ -99,10 +101,13 @@
 		contextMenuEl?.querySelector("button")?.focus();
 	}
 
-	let showEditor = false;
+	$: inspected = active && context != null && $inspectedInstance != null && isSameSlot(parseContext($inspectedInstance).context, context);
+
 	function edit() {
 		$openContextMenu = null;
-		showEditor = true;
+		if (!slot) return;
+		$inspectedInstance = slot.context;
+		$keyPanelTab = "look";
 	}
 
 	function copy() {
@@ -124,7 +129,6 @@
 		$openContextMenu = null;
 		if (!slot) return;
 		await invoke("remove_instance", { context: slot.context });
-		showEditor = false;
 		slot = null;
 		inslot = slot;
 		await tick();
@@ -208,9 +212,9 @@
 <div class="relative" style={`transform: scale(${(112 /* desired inner size */ / size) * scale});`}>
 	<canvas
 		bind:this={canvas}
-		class="relative bg-key border-3 border-key rounded-3xl outline-none outline-offset-3 outline-violet-600"
+		class="relative bg-key border-3 border-key rounded-3xl outline-none outline-4 outline-offset-4 outline-(--accent)"
 		style={canvasStyle}
-		class:outline-solid={active && ((slot && $inspectedInstance == slot.context) || (context && $inspectedInstance == context))}
+		class:outline-solid={inspected}
 		class:rounded-full!={context?.controller == "Encoder"}
 		class:rounded-lg!={context?.controller == "Infobar"}
 		{width}
@@ -242,7 +246,7 @@
 	/>
 	{#if isTouchPoint}
 		<div
-			class="absolute left-[-9px] top-0 flex justify-center items-center w-[150px] h-full px-2 text-center text-lg leading-tight font-semibold text-neutral-800 bg-deck-touch rounded-3xl pointer-events-none"
+			class="absolute left-[-9px] top-0 flex justify-center items-center w-[150px] h-full px-2 text-center text-lg leading-tight font-semibold text-neutral-200 bg-deck-touch rounded-3xl pointer-events-none"
 			aria-hidden="true"
 		>
 			{#if slot}
@@ -257,6 +261,7 @@
 {#if $openContextMenu && $openContextMenu?.context == context}
 	<div
 		bind:this={contextMenuEl}
+		use:portal={"body"}
 		class="absolute w-32 font-semibold text-sm text-neutral-300 bg-neutral-700 border border-neutral-600 rounded-lg divide-y divide-neutral-600! z-10"
 		style={`left: ${$openContextMenu.x}px; top: ${$openContextMenu.y}px;`}
 	>
@@ -282,6 +287,8 @@
 	</div>
 {/if}
 
-{#if slot && showEditor}
-	<InstanceEditor bind:instance={slot} bind:showEditor />
+{#if slot && inspected && $keyPanelTab == "look"}
+	<div use:portal={`#${LOOK_TARGET}`}>
+		<InstanceEditor bind:instance={slot} />
+	</div>
 {/if}

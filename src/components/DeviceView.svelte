@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Action } from "$lib/Action";
 	import type { ActionInstance } from "$lib/ActionInstance";
 	import type { Context } from "$lib/Context";
 	import type { DeviceInfo } from "$lib/DeviceInfo";
@@ -8,6 +9,7 @@
 	import Key from "./Key.svelte";
 
 	import { t } from "$lib/i18n";
+	import { slotsOf } from "$lib/keyPanel";
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
 
 	import { invoke } from "@tauri-apps/api/core";
@@ -17,9 +19,6 @@
 	export let profile: Profile;
 
 	export let selectedDevice: string;
-
-	// Device type of the Stream Deck Neo, which has a light body.
-	const NEO = 9;
 
 	type UpdateStateEvent = { context: string; contents: ActionInstance | null };
 	type InstanceRequest = () => Promise<ActionInstance | null>;
@@ -83,6 +82,13 @@
 		}
 	}
 
+	/** Adds an action to an empty slot and selects it. */
+	export async function addAction(action: Action, destination: Context) {
+		await handlePaste({ type: "action", action }, destination);
+		const created = slotsOf(profile, destination.controller)[destination.position];
+		if (created) $inspectedInstance = created.context;
+	}
+
 	async function handlePaste(item: CopiedItem, destination: Context) {
 		let array = destination.controller == "Encoder" ? profile.sliders : destination.controller == "Infobar" ? profile.infobars : profile.keys;
 
@@ -102,8 +108,17 @@
 		}
 	}
 
-	$: overflowsX = Math.max(device.columns, device.encoders, device.touchpoints) > 8;
-	$: overflowsY = device.rows + Math.min(device.encoders, 1) + Math.min(device.touchpoints, 1) > 4;
+	// The deck grows and shrinks to fit the space it is given.
+	const KEY_SIZE = 132;
+	const TOUCHPOINT_ROW_HEIGHT = 92;
+	const DECK_PADDING = 24;
+	const MIN_ZOOM = 0.5;
+	const MAX_ZOOM = 1.5;
+	let availableWidth = 0;
+	let availableHeight = 0;
+	$: deckWidth = Math.max(device.columns, device.encoders) * KEY_SIZE + DECK_PADDING * 2;
+	$: deckHeight = (device.rows + Math.min(device.encoders, 1)) * KEY_SIZE + (device.touchpoints > 0 ? TOUCHPOINT_ROW_HEIGHT : 0) + DECK_PADDING * 2;
+	$: zoom = Math.min(Math.max(Math.min((availableWidth - 48) / deckWidth, (availableHeight - 32) / deckHeight), MIN_ZOOM), MAX_ZOOM);
 
 	// Grid navigation: track focused cell and compute row lengths for arrow key movement.
 	let focusedRow = 0;
@@ -116,7 +131,7 @@
 	];
 	$: encoderRowIndex = device.rows;
 	$: touchpointRowIndex = device.rows + (device.encoders > 0 ? 1 : 0);
-	$: keypadRowWidth = device.columns * 132;
+	$: keypadRowWidth = device.columns * KEY_SIZE;
 
 	function flatIndexFromRowCol(row: number, col: number): number {
 		let index = 0;
@@ -189,25 +204,21 @@
 {#key device}
 	<span id="grid-description" class="sr-only">{$t("device_view.grid_description")}</span>
 	<div
-		class="flex flex-col justify-center grow px-6 py-4 overflow-auto"
-		class:items-center={device.columns <= 9}
+		class="flex grow min-h-0"
+		class:overflow-auto={zoom == MIN_ZOOM}
 		class:hidden={$inspectedParentAction || selectedDevice != device.id}
-		class:device-fade-x={overflowsX && !overflowsY}
-		class:device-fade-y={overflowsY && !overflowsX}
-		class:device-fade-xy={overflowsX && overflowsY}
 		role="grid"
 		aria-label={device.name}
 		aria-describedby="grid-description"
 		tabindex="-1"
+		bind:clientWidth={availableWidth}
+		bind:clientHeight={availableHeight}
 		on:click={() => inspectedInstance.set(null)}
 		on:keyup={() => inspectedInstance.set(null)}
 		on:keydown|capture={handleGridKeydown}
 		on:focusin={handleGridFocusin}
 	>
-		<div
-			class="shrink-0 w-fit p-4 rounded-[2rem] {device.type == NEO ? 'bg-deck shadow-[inset_0_-5px_0_var(--color-deck-edge)]' : 'bg-neutral-900'}"
-			role="presentation"
-		>
+		<div class="shrink-0 w-fit m-auto rounded-[2.25rem] bg-deck shadow-deck" style:padding="{DECK_PADDING}px" style:zoom role="presentation">
 			<div class="flex flex-col" role="rowgroup">
 				{#each { length: device.rows } as _, r}
 					<div class="flex flex-row" role="row">
@@ -281,18 +292,3 @@
 		</div>
 	</div>
 {/key}
-
-<style>
-	.device-fade-x {
-		mask-image: linear-gradient(to right, transparent, black 7.5rem, black calc(100% - 7.5rem), transparent);
-	}
-	.device-fade-y {
-		mask-image: linear-gradient(to bottom, transparent, black 7.5rem, black calc(100% - 7.5rem), transparent);
-	}
-	.device-fade-xy {
-		mask-image:
-			linear-gradient(to right, transparent, black 7.5rem, black calc(100% - 7.5rem), transparent),
-			linear-gradient(to bottom, transparent, black 7.5rem, black calc(100% - 7.5rem), transparent);
-		mask-composite: intersect;
-	}
-</style>

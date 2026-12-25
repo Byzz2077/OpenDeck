@@ -1,21 +1,6 @@
 import type { Profile } from "./Profile.ts";
 
-import { type Writable, writable } from "svelte/store";
-
-const STORAGE_KEY = "opendeck_profile_icons";
-
-type ProfileIcons = { [device: string]: { [profile: string]: string } };
-
-function load(): ProfileIcons {
-	try {
-		return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") ?? {};
-	} catch {
-		return {};
-	}
-}
-
-/** Images for profiles, taken from the keys that open them. */
-export const profileIcons: Writable<ProfileIcons> = writable(load());
+import { getImage } from "./rendererHelper.ts";
 
 /** The profile that a "switch profile" action opens, for the built-in action and for Hold Switch. */
 export function linkedProfile(settings: any): string | undefined {
@@ -23,22 +8,15 @@ export function linkedProfile(settings: any): string | undefined {
 	return typeof target == "string" && target ? target : undefined;
 }
 
-/** Remembers the custom image of every key in this profile that opens another one. */
-export function rememberIcons(profile: Profile) {
-	const found: { [profile: string]: string } = {};
-	for (const key of profile.keys) {
-		const target = linkedProfile(key?.settings);
-		const image = key?.states[key.current_state]?.image_override;
-		if (target && image) found[target] = image;
+/** Icons for profiles, taken from the custom images of keys that open them. */
+export function findProfileIcons(profiles: { [id: string]: Profile } | undefined): { [profile: string]: string } {
+	const icons: { [profile: string]: string } = {};
+	for (const profile of Object.values(profiles ?? {})) {
+		for (const key of profile.keys) {
+			const target = linkedProfile(key?.settings);
+			const image = key?.states[key.current_state]?.image_override;
+			if (target && image) icons[target] ??= getImage(image, undefined);
+		}
 	}
-
-	profileIcons.update((icons) => {
-		const known = icons[profile.device] ?? {};
-		if (Object.entries(found).every(([target, image]) => known[target] == image)) return icons;
-		const updated = { ...icons, [profile.device]: { ...known, ...found } };
-		try {
-			localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-		} catch {}
-		return updated;
-	});
+	return icons;
 }
