@@ -18,6 +18,9 @@
 
 	export let selectedDevice: string;
 
+	// Device type of the Stream Deck Neo, which has a light body.
+	const NEO = 9;
+
 	type UpdateStateEvent = { context: string; contents: ActionInstance | null };
 	type InstanceRequest = () => Promise<ActionInstance | null>;
 
@@ -186,7 +189,7 @@
 {#key device}
 	<span id="grid-description" class="sr-only">{$t("device_view.grid_description")}</span>
 	<div
-		class="flex flex-col justify-center grow px-16 py-6 overflow-auto"
+		class="flex flex-col justify-center grow px-6 py-4 overflow-auto"
 		class:items-center={device.columns <= 9}
 		class:hidden={$inspectedParentAction || selectedDevice != device.id}
 		class:device-fade-x={overflowsX && !overflowsY}
@@ -201,75 +204,80 @@
 		on:keydown|capture={handleGridKeydown}
 		on:focusin={handleGridFocusin}
 	>
-		<div class="flex flex-col" role="rowgroup">
-			{#each { length: device.rows } as _, r}
-				<div class="flex flex-row" role="row">
-					{#each { length: device.columns } as _, c}
-						<Key
-							context={{ device: device.id, profile: profile.id, controller: "Keypad", position: r * device.columns + c }}
-							bind:inslot={profile.keys[r * device.columns + c]}
-							on:dragover={handleDragOver}
-							on:drop={(event) => handleDrop(event, "Keypad", r * device.columns + c)}
-							on:dragstart={(event) => handleDragStart(event, "Keypad", r * device.columns + c)}
-							{handlePaste}
-							size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
-							label="{$t('device_view.key')} {String.fromCharCode(65 + r)}{c + 1}"
-							tabindex={focusedRow === r && focusedCol === c ? 0 : -1}
-						/>
-					{/each}
-				</div>
-			{/each}
-		</div>
-
-		<div class="flex flex-row justify-between" role="row" style={`width: ${keypadRowWidth}px;`}>
-			{#each { length: device.encoders } as _, i}
-				<Key
-					context={{ device: device.id, profile: profile.id, controller: "Encoder", position: i }}
-					bind:inslot={profile.sliders[i]}
-					on:dragover={handleDragOver}
-					on:drop={(event) => handleDrop(event, "Encoder", i)}
-					on:dragstart={(event) => handleDragStart(event, "Encoder", i)}
-					{handlePaste}
-					size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
-					label="{$t('device_view.encoder')} {i + 1}"
-					tabindex={focusedRow === encoderRowIndex && focusedCol === i ? 0 : -1}
-				/>
-			{/each}
-		</div>
-
-		<div class="flex flex-row items-center" role="row">
-			{#each { length: device.touchpoints } as _, i}
-				<!-- On the Stream Deck Neo, the infobar display sits physically between the two touchpoints. -->
-				{#if device.infobars > 0 && i === 1}
-					{#each { length: device.infobars } as _, j}
-						<div class="px-3.5 py-[3.5px]">
+		<div
+			class="shrink-0 w-fit p-4 rounded-[2rem] {device.type == NEO ? 'bg-deck shadow-[inset_0_-5px_0_var(--color-deck-edge)]' : 'bg-neutral-900'}"
+			role="presentation"
+		>
+			<div class="flex flex-col" role="rowgroup">
+				{#each { length: device.rows } as _, r}
+					<div class="flex flex-row" role="row">
+						{#each { length: device.columns } as _, c}
 							<Key
-								context={{ device: device.id, profile: profile.id, controller: "Infobar", position: j }}
-								bind:inslot={profile.infobars[j]}
+								context={{ device: device.id, profile: profile.id, controller: "Keypad", position: r * device.columns + c }}
+								bind:inslot={profile.keys[r * device.columns + c]}
 								on:dragover={handleDragOver}
-								on:drop={(event) => handleDrop(event, "Infobar", j)}
-								on:dragstart={(event) => handleDragStart(event, "Infobar", j)}
+								on:drop={(event) => handleDrop(event, "Keypad", r * device.columns + c)}
+								on:dragstart={(event) => handleDragStart(event, "Keypad", r * device.columns + c)}
 								{handlePaste}
 								size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
-								width={248}
-								height={58}
+								label="{$t('device_view.key')} {String.fromCharCode(65 + r)}{c + 1}"
+								tabindex={focusedRow === r && focusedCol === c ? 0 : -1}
 							/>
-						</div>
-					{/each}
-				{/if}
-				<Key
-					context={{ device: device.id, profile: profile.id, controller: "Keypad", position: device.rows * device.columns + i }}
-					bind:inslot={profile.keys[device.rows * device.columns + i]}
-					on:dragover={handleDragOver}
-					on:drop={(event) => handleDrop(event, "Keypad", device.rows * device.columns + i)}
-					on:dragstart={(event) => handleDragStart(event, "Keypad", device.rows * device.columns + i)}
-					{handlePaste}
-					size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
-					isTouchPoint
-					label="{$t('device_view.touchpoint')} {i + 1}"
-					tabindex={focusedRow === touchpointRowIndex && focusedCol === i ? 0 : -1}
-				/>
-			{/each}
+						{/each}
+					</div>
+				{/each}
+			</div>
+
+			<div class="flex flex-row justify-between" role="row" style={`width: ${keypadRowWidth}px;`}>
+				{#each { length: device.encoders } as _, i}
+					<Key
+						context={{ device: device.id, profile: profile.id, controller: "Encoder", position: i }}
+						bind:inslot={profile.sliders[i]}
+						on:dragover={handleDragOver}
+						on:drop={(event) => handleDrop(event, "Encoder", i)}
+						on:dragstart={(event) => handleDragStart(event, "Encoder", i)}
+						{handlePaste}
+						size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
+						label="{$t('device_view.encoder')} {i + 1}"
+						tabindex={focusedRow === encoderRowIndex && focusedCol === i ? 0 : -1}
+					/>
+				{/each}
+			</div>
+
+			<div class="flex flex-row items-center" class:pt-2={device.touchpoints > 0} role="row">
+				{#each { length: device.touchpoints } as _, i}
+					<!-- On the Stream Deck Neo, the infobar display sits physically between the two touchpoints. -->
+					{#if device.infobars > 0 && i === 1}
+						{#each { length: device.infobars } as _, j}
+							<div class="px-3.5 py-[3.5px]">
+								<Key
+									context={{ device: device.id, profile: profile.id, controller: "Infobar", position: j }}
+									bind:inslot={profile.infobars[j]}
+									on:dragover={handleDragOver}
+									on:drop={(event) => handleDrop(event, "Infobar", j)}
+									on:dragstart={(event) => handleDragStart(event, "Infobar", j)}
+									{handlePaste}
+									size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
+									width={248}
+									height={58}
+								/>
+							</div>
+						{/each}
+					{/if}
+					<Key
+						context={{ device: device.id, profile: profile.id, controller: "Keypad", position: device.rows * device.columns + i }}
+						bind:inslot={profile.keys[device.rows * device.columns + i]}
+						on:dragover={handleDragOver}
+						on:drop={(event) => handleDrop(event, "Keypad", device.rows * device.columns + i)}
+						on:dragstart={(event) => handleDragStart(event, "Keypad", device.rows * device.columns + i)}
+						{handlePaste}
+						size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
+						isTouchPoint
+						label="{$t('device_view.touchpoint')} {i + 1}"
+						tabindex={focusedRow === touchpointRowIndex && focusedCol === i ? 0 : -1}
+					/>
+				{/each}
+			</div>
 		</div>
 	</div>
 {/key}

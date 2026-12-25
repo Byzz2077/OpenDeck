@@ -111,6 +111,7 @@
 	"profile_manager.select_application.placeholder": "Select application...",
 	"profile_manager.select_profile": "Select profile",
 	"profile_manager.select_profile.placeholder": "Select profile...",
+	"property_inspector.empty": "Select a key to see its settings, or drag an action onto it.",
 	"property_inspector.title": "Property inspector",
 	"settings.autolaunch": "Start at login:",
 	"settings.autolaunch.tooltip.1": "If this option is enabled, {{PRODUCT_NAME}} will automatically start at login.",

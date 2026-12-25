@@ -77,6 +77,7 @@
 			iframeContainer.style.position = "";
 			iframeContainer.style.width = "";
 			iframeContainer.style.height = "";
+			iframeContainer.style.margin = "";
 			iframeContainer.style.padding = "";
 			iframeContainer.style.zIndex = "0";
 			iframeContainer.style.maxHeight = "";
@@ -100,6 +101,7 @@
 			iframeContainer.style.position = "absolute";
 			iframeContainer.style.width = "100%";
 			iframeContainer.style.height = "100%";
+			iframeContainer.style.margin = "0";
 			iframeContainer.style.padding = "36px";
 			iframeContainer.style.zIndex = "20";
 			iframeContainer.style.maxHeight = "100vh";
@@ -188,7 +190,7 @@
 	}}
 />
 
-<div class="grow min-h-64 max-h-96 overflow-auto bg-neutral-800 border-t border-neutral-700" bind:this={iframeContainer}>
+<div class="grow min-h-64 max-h-96 mx-4 mb-4 overflow-auto bg-neutral-900 rounded-2xl" bind:this={iframeContainer}>
 	<button
 		bind:this={iframeClosePopup}
 		on:click={() => closePopup(iframePopupsOpen[iframePopupsOpen.length - 1])}
@@ -196,6 +198,9 @@
 	>
 		✕
 	</button>
+	{#if !instances.some((instance) => instance.context == $inspectedInstance && instance.action.property_inspector)}
+		<div class="flex justify-center items-center h-full px-6 text-center text-neutral-400">{$t("property_inspector.empty")}</div>
+	{/if}
 	{#each instances as instance (instance.context)}
 		{#if instance.action.property_inspector}
 			<iframe

@@ -111,6 +111,7 @@
 	"profile_manager.select_application.placeholder": "Anwendung auswählen...",
 	"profile_manager.select_profile": "Profil auswählen",
 	"profile_manager.select_profile.placeholder": "Profil auswählen...",
+	"property_inspector.empty": "Wähle eine Taste aus, um ihre Einstellungen zu sehen, oder ziehe eine Aktion darauf.",
 	"property_inspector.title": "Eigenschaftsanzeige",
 	"settings.autolaunch": "Beim Anmelden starten:",
 	"settings.autolaunch.tooltip.1": "Wenn diese Option aktiviert ist, wird {{PRODUCT_NAME}} automatisch beim Anmelden gestartet.",

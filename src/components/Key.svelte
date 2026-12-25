@@ -11,6 +11,8 @@
 	import InstanceEditor from "./InstanceEditor.svelte";
 
 	import { t } from "$lib/i18n";
+	import { linkedProfile } from "$lib/profileIcons";
+	import { linkName } from "$lib/profileNames";
 	import { copiedItem, inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
 	import { CanvasLock, renderImage } from "$lib/rendererHelper";
 	import { settings } from "$lib/settings";
@@ -153,6 +155,14 @@
 	// Canvas resolution defaults to a square `size`, but rectangular controllers (e.g. the Neo's infobar) can override this.
 	export let width: number = size;
 	export let height: number = size;
+
+	const BORDER = 3 * 2;
+	const OUTER_SIZE = 132;
+	const TOUCHPOINT_HEIGHT = 76;
+	// Touch points have no display, so they are shown as a labelled bar instead of a square key.
+	$: canvasStyle = isTouchPoint
+		? `width: ${size + BORDER}px; height: ${TOUCHPOINT_HEIGHT}px; margin: 0 ${-(size + BORDER - OUTER_SIZE) / 2}px;`
+		: `margin: ${-(size + BORDER - OUTER_SIZE) / 2}px;`;
 	$: (async () => {
 		const sl = structuredClone(slot);
 		if (!sl) {
@@ -188,6 +198,9 @@
 		await invoke("trigger_virtual_press", { context });
 	}
 
+	$: linkTarget = linkedProfile(slot?.settings);
+	$: touchPointLabel = state?.text_override || (linkTarget ? linkName(linkTarget, context?.profile) : state?.text || slot?.action.name);
+
 	$: accessibleLabel =
 		label + (slot ? ": " + slot.action.name + (state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "") : "");
 </script>
@@ -195,12 +208,11 @@
 <div class="relative" style={`transform: scale(${(112 /* desired inner size */ / size) * scale});`}>
 	<canvas
 		bind:this={canvas}
-		class="relative border-3 border-neutral-700 rounded-3xl outline-none outline-offset-2 outline-blue-500"
-		style={`margin: ${-((size + 3 * 2 /* border */ - 132) /* desired outer size */ / 2)}px;`}
+		class="relative bg-key border-3 border-key rounded-3xl outline-none outline-offset-3 outline-violet-600"
+		style={canvasStyle}
 		class:outline-solid={active && ((slot && $inspectedInstance == slot.context) || (context && $inspectedInstance == context))}
 		class:rounded-full!={context?.controller == "Encoder"}
 		class:rounded-lg!={context?.controller == "Infobar"}
-		class:bg-black={slot != null}
 		{width}
 		{height}
 		draggable={slot != null}
@@ -228,8 +240,17 @@
 		on:focus={onfocus}
 		on:contextmenu={contextMenu}
 	/>
-	{#if isTouchPoint && !slot}
-		<div class="absolute left-1/4 top-1/2 w-1/2 border-t-4 border-neutral-700 pointer-events-none"></div>
+	{#if isTouchPoint}
+		<div
+			class="absolute left-[-9px] top-0 flex justify-center items-center w-[150px] h-full px-2 text-center text-lg leading-tight font-semibold text-neutral-800 bg-deck-touch rounded-3xl pointer-events-none"
+			aria-hidden="true"
+		>
+			{#if slot}
+				<span class="line-clamp-2">{touchPointLabel}</span>
+			{:else}
+				<span class="w-1/3 border-t-4 border-neutral-500"></span>
+			{/if}
+		</div>
 	{/if}
 </div>
 
