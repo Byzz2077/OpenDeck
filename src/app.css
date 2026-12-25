@@ -4,6 +4,28 @@
 @import "tailwindcss/preflight.css";
 @import "tailwindcss/utilities.css";
 
+@theme {
+	--font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+
+	--color-neutral-200: #f1eff4;
+	--color-neutral-300: #dedae3;
+	--color-neutral-400: #b3afba;
+	--color-neutral-500: #5d5866;
+	--color-neutral-600: #46424e;
+	--color-neutral-700: #34313a;
+	--color-neutral-800: #1c1b1e;
+	--color-neutral-900: #232126;
+	--color-neutral-950: #29272d;
+
+	--color-blue-400: #cabdff;
+	--color-blue-500: #b9a7ff;
+
+	--color-deck: #e4e2e7;
+	--color-deck-edge: #c3c0c9;
+	--color-deck-touch: #cbc7d2;
+	--color-key: #111013;
+}
+
 *,
 ::after,
 ::before,
@@ -25,6 +47,12 @@ input[type="checkbox"],
 input[type="range"],
 input[type="color"] {
 	@apply cursor-pointer;
+}
+
+input[type="radio"],
+input[type="checkbox"],
+input[type="range"] {
+	accent-color: var(--color-blue-500);
 }
 
 .select-wrapper {
@@ -53,30 +81,13 @@ input[type="color"] {
 
 .select-device-wrapper select {
 	@apply appearance-none;
-	@apply font-semibold text-xl text-neutral-200;
+	@apply max-w-full truncate font-medium text-neutral-400;
 	@apply cursor-pointer;
 }
 
 .select-device-wrapper::after {
 	@apply absolute right-0.5 top-[47.5%] -translate-y-1/2;
 	@apply w-2 h-2 rotate-45;
-	@apply border-r-2 border-b-2 border-neutral-100;
-	@apply pointer-events-none content-["_"];
-}
-
-.select-profile-wrapper {
-	@apply relative;
-}
-
-.select-profile-wrapper select {
-	@apply appearance-none;
-	@apply text-neutral-400;
-	@apply cursor-pointer;
-}
-
-.select-profile-wrapper::after {
-	@apply absolute right-0.5 top-[47.5%] -translate-y-1/2;
-	@apply w-1.5 h-1.5 rotate-45;
 	@apply border-r-2 border-b-2 border-neutral-400;
 	@apply pointer-events-none content-["_"];
 }
