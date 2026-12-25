@@ -1,0 +1,47 @@
+/*
+ * Blends property inspectors into the key panel.
+ *
+ * Most property inspectors are written for a dark grey background, so only colours and corners are changed, and layouts are
+ * left alone. The class is only added to pages with a dark background. See webserver.rs.
+ */
+
+::-webkit-scrollbar {
+	width: 10px;
+	height: 10px;
+}
+
+::-webkit-scrollbar-button {
+	display: none;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+	background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+	border: 3px solid transparent;
+	border-radius: 5px;
+	background: #5d5866 content-box;
+}
+
+html.opendeck_theme {
+	color-scheme: dark;
+	accent-color: #b9a7ff;
+	background: #232126 !important;
+}
+
+html.opendeck_theme body {
+	background: transparent !important;
+}
+
+html.opendeck_theme :is(select, textarea, button, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
+	border-color: transparent !important;
+	border-radius: 8px !important;
+	background-color: #34313a !important;
+}
+
+html.opendeck_theme :is(select, textarea, input, button):focus-visible {
+	outline: 2px solid #b9a7ff !important;
+	outline-offset: 1px;
+}

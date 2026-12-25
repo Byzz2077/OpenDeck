@@ -75,7 +75,26 @@ pub async fn init_webserver(prefix: PathBuf) {
 			let path = &url[..url.len() - 28];
 
 			let mut content = tokio::fs::read_to_string(path).await.unwrap_or_default();
+			content += concat!("<style>", include_str!("property_inspector.css"), "</style>");
 			content += r#"
+				<script>
+					// Only restyle pages that already have a dark background, as text would become unreadable on others.
+					(() => {
+						const update = () => {
+							// Drawing the colour converts any format, such as oklch, to RGB. Transparent colours are drawn as black.
+							const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+							context.fillStyle = getComputedStyle(document.body).backgroundColor;
+							context.fillRect(0, 0, 1, 1);
+							const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+							document.documentElement.classList.toggle("opendeck_theme", 0.3 * r + 0.6 * g + 0.1 * b < 80);
+						};
+						update();
+						window.addEventListener("load", () => {
+							document.documentElement.classList.remove("opendeck_theme");
+							update();
+						});
+					})();
+				</script>
 				<div id="opendeck_iframe_container" style="position: absolute; z-index: 100; top: 0; left: 0; width: 100%; height: 100%; display: none;"></div>
 				<script>
 					const opendeck_window_open = window.open;
