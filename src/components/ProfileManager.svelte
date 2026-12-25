@@ -5,12 +5,16 @@
 	import Browsers from "phosphor-svelte/lib/Browsers";
 	import Copy from "phosphor-svelte/lib/Copy";
 	import FloppyDisk from "phosphor-svelte/lib/FloppyDisk";
+	import House from "phosphor-svelte/lib/House";
 	import Pencil from "phosphor-svelte/lib/Pencil";
 	import Trash from "phosphor-svelte/lib/Trash";
 	import Popup from "./Popup.svelte";
 
 	import { t } from "$lib/i18n";
+	import { profileIcons, rememberIcons } from "$lib/profileIcons";
+	import { groupProfiles } from "$lib/profileNames";
 	import { inspectedInstance } from "$lib/propertyInspector";
+	import { getImage } from "$lib/rendererHelper";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
@@ -147,10 +151,7 @@
 
 	let oldValue: string;
 	$: {
-		if (value == "opendeck_edit_profiles") {
-			if (oldValue) showPopup = true;
-			value = oldValue;
-		} else if (value && value != oldValue && (!profile || profile.id != value)) {
+		if (value && value != oldValue && (!profile || profile.id != value)) {
 			setProfile(value);
 			oldValue = value;
 		}
@@ -188,33 +189,74 @@
 		}
 	}
 
-	let measure: HTMLSpanElement;
-	let selectWidth = 0;
-	$: if (value && measure) {
-		measure.textContent = value.includes("/") ? value.split("/")[1] : value;
-		selectWidth = measure.offsetWidth + 18;
-	}
+	$: sections = groupProfiles(Object.values(folders).flat());
+	$: if (profile) rememberIcons(profile);
 </script>
 
-<div class="select-profile-wrapper">
-	<span bind:this={measure} class="invisible fixed whitespace-pre pointer-events-none" aria-hidden="true"></span>
-	<select bind:value style:width="{selectWidth}px" aria-label={$t("profile_manager.label")}>
-		{#each Object.entries(folders).sort() as [id, profiles]}
-			{#if id && profiles.length}
-				<optgroup label={id}>
-					{#each profiles.sort() as profile}
-						<option value={profile}>{profile.split("/")[1]}</option>
-					{/each}
-				</optgroup>
-			{:else}
-				{#each profiles.sort() as profile}
-					<option value={profile}>{profile}</option>
-				{/each}
+<nav class="flex flex-col grow min-h-0" aria-label={$t("profile_manager.label")}>
+	<div class="flex flex-row justify-between items-center pl-3 pr-1 pb-2">
+		<h2 class="font-semibold text-lg text-neutral-200 first-letter:uppercase">{$t("profile_manager.profiles")}</h2>
+		<button
+			class="p-2 text-neutral-300 hover:bg-neutral-700 transition-colors rounded-lg"
+			on:click={() => (showPopup = true)}
+			title={$t("profile_manager.edit")}
+			aria-label={$t("profile_manager.edit")}
+		>
+			<Pencil size="18" />
+		</button>
+	</div>
+
+	<div class="flex flex-col grow gap-1 overflow-auto">
+		{#each sections as { folder, groups } (folder)}
+			{#if folder}
+				<h3 class="px-3 pt-3 pb-1 text-sm font-medium text-neutral-400">{folder}</h3>
 			{/if}
+			{#each groups as { name, pages } (pages[0].id)}
+				{@const active = pages.some(({ id }) => id == value)}
+				{@const icon = pages.map(({ id }) => $profileIcons[device.id]?.[id]).find((image) => image)}
+				<div class="shrink-0 rounded-xl" class:bg-neutral-700={active}>
+					<button
+						class="flex flex-row items-center gap-3 w-full px-3 py-2 text-left font-medium text-neutral-200 hover:bg-neutral-700 transition-colors rounded-xl"
+						on:click={() => {
+							if (!active) value = pages[0].id;
+						}}
+						title={pages[0].id}
+						aria-current={active}
+					>
+						{#if icon}
+							<img src={getImage(icon, undefined)} alt="" class="shrink-0 w-8 h-8 object-cover bg-key rounded-lg" />
+						{:else}
+							<span class="flex shrink-0 justify-center items-center w-8 h-8 bg-neutral-600 rounded-lg" aria-hidden="true">
+								{#if pages[0].id == "Default"}
+									<House size="18" />
+								{:else}
+									{name.charAt(0)}
+								{/if}
+							</span>
+						{/if}
+						<span class="truncate">{name}</span>
+					</button>
+					{#if active && pages.length > 1}
+						<div class="grid grid-cols-2 gap-1.5 px-2 pb-2">
+							{#each pages as { id, label } (id)}
+								<button
+									class="py-2 text-sm font-medium rounded-lg transition-colors {id == value
+										? 'bg-blue-500 text-neutral-800'
+										: 'bg-neutral-600 hover:bg-neutral-500 text-neutral-200'}"
+									on:click={() => (value = id)}
+									title={id}
+									aria-pressed={id == value}
+								>
+									{label}
+								</button>
+							{/each}
+						</div>
+					{/if}
+				</div>
+			{/each}
 		{/each}
-		<option value="opendeck_edit_profiles">{$t("profile_manager.edit")}</option>
-	</select>
-</div>
+	</div>
+</nav>
 
 <svelte:window
 	on:keydown={(event) => {
@@ -320,7 +362,7 @@
 	</svelte:fragment>
 
 	<table class="w-full text-neutral-300 divide-y divide-neutral-500!">
-		{#each Object.entries(applicationProfiles).sort( (a, b) => (a[0] == "opendeck_default" ? -1 : b[0] == "opendeck_default" ? 1 : a[0].localeCompare(b[0])), ) as [appName, devices]}
+		{#each Object.entries(applicationProfiles).sort( (a, b) => (a[0] == "opendeck_default" ? -1 : b[0] == "opendeck_default" ? 1 : a[0].localeCompare(b[0])) ) as [appName, devices]}
 			{#if devices[device.id]}
 				<tr class="h-12">
 					<td>{appName == "opendeck_default" ? $t("profile_manager.default_profile") : appName}:</td>

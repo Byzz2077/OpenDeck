@@ -3,6 +3,7 @@
 	import type { Profile } from "$lib/Profile";
 
 	import { initPortBase } from "$lib/ports";
+	import { displayName } from "$lib/profileNames";
 	import { inspectedParentAction } from "$lib/propertyInspector";
 	import { actionList, deviceSelector, profileManager } from "$lib/singletons";
 
@@ -26,22 +27,28 @@
 <svelte:window on:dragover={(event) => event.preventDefault()} on:drop={(event) => event.preventDefault()} />
 
 <div class="flex flex-row h-screen">
-	<div class="flex flex-col grow min-w-0">
-		<nav class="flex flex-row justify-between items-center p-3" class:hidden={$inspectedParentAction}>
-			<div class="flex flex-col items-start space-y-1">
-				<DeviceSelector bind:devices bind:value={selectedDevice} bind:selectedProfiles bind:this={$deviceSelector} />
-				{#key selectedDevice}
-					{#if selectedDevice && devices[selectedDevice]}
-						<ProfileManager bind:device={devices[selectedDevice]} bind:profile={selectedProfiles[selectedDevice]} bind:this={$profileManager} />
-					{/if}
-				{/key}
-			</div>
+	<aside class="flex flex-col w-56 shrink-0 px-2 py-4 bg-neutral-900" class:hidden={$inspectedParentAction || Object.keys(devices).length == 0}>
+		<div class="px-3 pb-4">
+			<DeviceSelector bind:devices bind:value={selectedDevice} bind:selectedProfiles bind:this={$deviceSelector} />
+		</div>
+		{#key selectedDevice}
+			{#if selectedDevice && devices[selectedDevice]}
+				<ProfileManager bind:device={devices[selectedDevice]} bind:profile={selectedProfiles[selectedDevice]} bind:this={$profileManager} />
+			{/if}
+		{/key}
+	</aside>
 
-			<div class="flex flex-row items-center space-x-2" class:mr-4={Object.keys(devices).length > 0}>
+	<div class="flex flex-col grow min-w-0">
+		<header class="flex flex-row justify-between items-center gap-4 px-6 pt-4 pb-2" class:hidden={$inspectedParentAction}>
+			<h1 class="min-w-0 truncate font-semibold text-xl text-neutral-200">
+				{selectedProfiles[selectedDevice] ? displayName(selectedProfiles[selectedDevice].id) : ""}
+			</h1>
+
+			<div class="flex flex-row shrink-0 items-center space-x-2">
 				<PluginManager />
 				<SettingsView />
 			</div>
-		</nav>
+		</header>
 
 		{#if Object.keys(devices).length > 0 && selectedProfiles}
 			{#if $inspectedParentAction}

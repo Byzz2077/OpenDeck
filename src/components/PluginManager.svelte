@@ -223,10 +223,7 @@
 	});
 </script>
 
-<button
-	class="px-3 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-	on:click={() => (showPopup = true)}
->
+<button class="px-3 py-2 text-sm font-medium text-neutral-200 hover:bg-neutral-700 transition-colors rounded-lg" on:click={() => (showPopup = true)}>
 	{$t("plugin_manager.button")}
 </button>
 
