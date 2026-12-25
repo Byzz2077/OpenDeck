@@ -1,3 +1,5 @@
+import type { ProfileGroup } from "./profileNames.ts";
+
 import { type Writable, writable } from "svelte/store";
 
 export type ProfileColour = { stage: string; accent: string };
@@ -81,7 +83,7 @@ async function dominantHue(source: string): Promise<number | null> {
 }
 
 /** Picks a colour for a profile from its icon. `index` keeps neighbouring profiles without a distinct colour apart. */
-export async function automaticColour(profile: string, icon: string | undefined, index: number): Promise<string> {
+async function automaticColour(profile: string, icon: string | undefined, index: number): Promise<string> {
 	if (profile == "Default") return "violet";
 	if (icon) {
 		try {
@@ -90,4 +92,21 @@ export async function automaticColour(profile: string, icon: string | undefined,
 		} catch {}
 	}
 	return FALLBACKS[index % FALLBACKS.length];
+}
+
+/** Names of the colours of every group of profiles, by the ID of its first page. */
+export type GroupColours = { [profile: string]: string };
+
+export async function automaticColours(groups: ProfileGroup[], icons: { [profile: string]: string }): Promise<GroupColours> {
+	const names = await Promise.all(
+		groups.map((group, index) => {
+			const icon = group.pages.map(({ id }) => icons[id]).find((image) => image);
+			return automaticColour(group.pages[0].id, icon, Math.max(index - 1, 0));
+		}),
+	);
+	return Object.fromEntries(groups.map((group, index) => [group.pages[0].id, names[index]]));
+}
+
+export function groupColour(colours: GroupColours, group: ProfileGroup | undefined): ProfileColour {
+	return PROFILE_COLOURS[colours[group?.pages[0].id ?? ""]] ?? PROFILE_COLOURS.violet;
 }

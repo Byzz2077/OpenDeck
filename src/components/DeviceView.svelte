@@ -11,6 +11,7 @@
 	import { t } from "$lib/i18n";
 	import { slotsOf } from "$lib/keyPanel";
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
+	import { deckScale } from "$lib/view";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
@@ -118,7 +119,8 @@
 	let availableHeight = 0;
 	$: deckWidth = Math.max(device.columns, device.encoders) * KEY_SIZE + DECK_PADDING * 2;
 	$: deckHeight = (device.rows + Math.min(device.encoders, 1)) * KEY_SIZE + (device.touchpoints > 0 ? TOUCHPOINT_ROW_HEIGHT : 0) + DECK_PADDING * 2;
-	$: zoom = Math.min(Math.max(Math.min((availableWidth - 48) / deckWidth, (availableHeight - 32) / deckHeight), MIN_ZOOM), MAX_ZOOM);
+	$: fit = Math.min((availableWidth - 48) / deckWidth, (availableHeight - 32) / deckHeight, MAX_ZOOM);
+	$: zoom = Math.max(Math.min(fit, Math.max(fit * $deckScale, MIN_ZOOM)), MIN_ZOOM);
 
 	// Grid navigation: track focused cell and compute row lengths for arrow key movement.
 	let focusedRow = 0;
@@ -205,7 +207,7 @@
 	<span id="grid-description" class="sr-only">{$t("device_view.grid_description")}</span>
 	<div
 		class="flex grow min-h-0"
-		class:overflow-auto={zoom == MIN_ZOOM}
+		class:overflow-auto={fit < MIN_ZOOM}
 		class:hidden={$inspectedParentAction || selectedDevice != device.id}
 		role="grid"
 		aria-label={device.name}

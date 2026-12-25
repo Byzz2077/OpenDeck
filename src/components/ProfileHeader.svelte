@@ -3,42 +3,29 @@
 	import type { Profile } from "$lib/Profile";
 	import type { ProfileSection } from "$lib/profileNames";
 
+	import Minus from "phosphor-svelte/lib/Minus";
 	import Palette from "phosphor-svelte/lib/Palette";
+	import Plus from "phosphor-svelte/lib/Plus";
 
 	import { t } from "$lib/i18n";
-	import { automaticColour, chooseColour, chosenColours, PROFILE_COLOURS, type ProfileColour } from "$lib/profileColours";
-	import { findProfileIcons } from "$lib/profileIcons";
+	import { chooseColour, type GroupColours, PROFILE_COLOURS } from "$lib/profileColours";
 	import { displayName } from "$lib/profileNames";
-	import { profilePreviews } from "$lib/profilePreviews";
 	import { profileManager } from "$lib/singletons";
+	import { deckScale, MAX_DECK_SCALE, MIN_DECK_SCALE, resizeDeck } from "$lib/view";
 
 	export let device: DeviceInfo;
 	export let profile: Profile;
 	export let sections: ProfileSection[];
-	export let colour: ProfileColour | undefined = undefined;
+	export let colours: GroupColours;
 
 	let choosing = false;
 
 	$: groups = sections.flatMap((section) => section.groups);
-	$: index = groups.findIndex(({ pages }) => pages.some(({ id }) => id == profile.id));
-	$: group = groups[index];
+	$: group = groups.find(({ pages }) => pages.some(({ id }) => id == profile.id));
 
 	// Pages of one set share the colour of the first page.
 	$: colourKey = group?.pages[0].id ?? profile.id;
-	$: icons = findProfileIcons($profilePreviews[device.id]);
-	$: icon = group?.pages.map(({ id }) => icons[id]).find((image) => image);
-
-	let automatic = "violet";
-	let request = 0;
-	$: updateAutomatic(colourKey, icon, index);
-	async function updateAutomatic(key: string, icon: string | undefined, index: number) {
-		const current = ++request;
-		const name = await automaticColour(key, icon, Math.max(index - 1, 0));
-		if (current == request) automatic = name;
-	}
-
-	$: colourName = $chosenColours[device.id]?.[colourKey] ?? automatic;
-	$: colour = PROFILE_COLOURS[colourName] ?? PROFILE_COLOURS.violet;
+	$: colourName = colours[colourKey];
 </script>
 
 <div class="flex flex-row flex-wrap items-center gap-x-4 gap-y-2 min-h-12 pl-3">
@@ -90,5 +77,26 @@
 				></button>
 			{/each}
 		{/if}
+	</div>
+
+	<div class="flex flex-row items-center ml-auto text-neutral-200 bg-black/35 rounded-full" role="group" aria-label={$t("deck_size.label")}>
+		<button
+			class="flex justify-center items-center w-10 h-10 hover:bg-black/35 disabled:opacity-40 transition-colors rounded-full"
+			on:click={() => resizeDeck(-0.05)}
+			disabled={$deckScale <= MIN_DECK_SCALE}
+			title={$t("deck_size.decrease")}
+			aria-label={$t("deck_size.decrease")}
+		>
+			<Minus size="16" weight="bold" />
+		</button>
+		<button
+			class="flex justify-center items-center w-10 h-10 hover:bg-black/35 disabled:opacity-40 transition-colors rounded-full"
+			on:click={() => resizeDeck(0.05)}
+			disabled={$deckScale >= MAX_DECK_SCALE}
+			title={$t("deck_size.increase")}
+			aria-label={$t("deck_size.increase")}
+		>
+			<Plus size="16" weight="bold" />
+		</button>
 	</div>
 </div>

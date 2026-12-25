@@ -10,6 +10,7 @@
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
 	import { getImage } from "$lib/rendererHelper";
 	import { profileManager } from "$lib/singletons";
+	import { view } from "$lib/view";
 
 	import { tick } from "svelte";
 
@@ -71,6 +72,7 @@
 		if (!result) return;
 		show = false;
 		$inspectedParentAction = null;
+		$view = "deck";
 		await $profileManager?.openProfile(result.profile);
 		if (result.context) $inspectedInstance = result.context;
 	}

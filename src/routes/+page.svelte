@@ -12,6 +12,7 @@
 	import DeviceView from "../components/DeviceView.svelte";
 	import JumpTo from "../components/JumpTo.svelte";
 	import KeyPanel from "../components/KeyPanel.svelte";
+	import OverviewView from "../components/OverviewView.svelte";
 	import NoDevicesDetected from "../components/NoDevicesDetected.svelte";
 	import ParentActionView from "../components/ParentActionView.svelte";
 	import PluginManager from "../components/PluginManager.svelte";
@@ -19,20 +20,37 @@
 	import ProfileManager from "../components/ProfileManager.svelte";
 	import SettingsView from "../components/SettingsView.svelte";
 
-	import type { ProfileColour } from "$lib/profileColours";
+	import { automaticColours, chosenColours, groupColour, type GroupColours } from "$lib/profileColours";
+	import { findProfileIcons } from "$lib/profileIcons";
+	import { profilePreviews } from "$lib/profilePreviews";
+	import { type View, view } from "$lib/view";
+	import { t } from "$lib/i18n";
 	import type { ProfileSection } from "$lib/profileNames";
 
 	let devices: { [id: string]: DeviceInfo } = {};
 	let selectedDevice: string;
 	let selectedProfiles: { [id: string]: Profile } = {};
 	let sections: ProfileSection[] = [];
-	let colour: ProfileColour | undefined;
+	let automatic: GroupColours = {};
 
 	let deviceViews: { [id: string]: DeviceView } = {};
 	let parentActionView: ParentActionView | undefined;
 
 	$: device = devices[selectedDevice];
 	$: hasDevice = device != undefined;
+
+	$: groups = sections.flatMap((section) => section.groups);
+	$: icons = findProfileIcons($profilePreviews[selectedDevice]);
+	$: automaticColours(groups, icons).then((names) => (automatic = names));
+	$: colours = { ...automatic, ...$chosenColours[selectedDevice] };
+	$: currentGroup = groups.find(({ pages }) => pages.some(({ id }) => id == selectedProfiles[selectedDevice]?.id));
+	$: colour = groupColour(colours, currentGroup);
+
+	$: views = [
+		{ id: "deck", label: $t("view.deck") },
+		{ id: "overview", label: $t("view.overview") },
+		{ id: "discover", label: $t("view.discover") },
+	] satisfies { id: View; label: string }[];
 
 	function addAction({ detail }: CustomEvent<{ action: Action; destination: Context | null }>) {
 		if ($inspectedParentAction) parentActionView?.addAction(detail.action);
@@ -44,8 +62,19 @@
 
 <svelte:window on:dragover={(event) => event.preventDefault()} on:drop={(event) => event.preventDefault()} />
 
-<div class="flex flex-col gap-3 h-screen p-3 bg-neutral-950" style:--stage={colour?.stage} style:--accent={colour?.accent}>
+<div class="flex flex-col gap-3 h-screen p-3 bg-neutral-950" style:--stage={colour.stage} style:--accent={colour.accent}>
 	<header class="flex flex-row shrink-0 items-center gap-3">
+		<nav class="flex flex-row shrink-0 items-center gap-1 h-12 p-1 font-semibold bg-neutral-900 rounded-2xl" aria-label={$t("view.label")}>
+			{#each views as { id, label }}
+				<button
+					class="h-10 px-3.5 rounded-xl transition-colors {$view == id ? 'bg-neutral-200 text-neutral-800' : 'text-neutral-200 hover:bg-neutral-700'}"
+					on:click={() => ($view = id)}
+					aria-current={$view == id ? "page" : undefined}
+				>
+					{label}
+				</button>
+			{/each}
+		</nav>
 		<div class="flex shrink-0 items-center h-12 px-4 bg-neutral-900 rounded-2xl" class:hidden={!hasDevice}>
 			<DeviceSelector bind:devices bind:value={selectedDevice} bind:selectedProfiles bind:this={$deviceSelector} />
 		</div>
@@ -55,17 +84,21 @@
 			<div class="grow"></div>
 		{/if}
 		<div class="flex flex-row shrink-0 items-center gap-1 h-12 px-1 bg-neutral-900 rounded-2xl">
-			<PluginManager />
 			<SettingsView />
 		</div>
 	</header>
 
-	<main class="stage flex flex-col grow min-h-0 rounded-[1.75rem]">
-		<div class="flex flex-row grow min-h-0 gap-4 p-5 pb-2">
+	<main class="flex flex-col grow min-h-0 overflow-hidden rounded-[1.75rem] {$view == 'deck' ? 'stage' : 'bg-neutral-800'}">
+		<PluginManager />
+		{#if $view == "overview" && hasDevice && selectedProfiles[selectedDevice]}
+			<OverviewView {device} {sections} {colours} selected={selectedProfiles[selectedDevice].id} />
+		{/if}
+
+		<div class="flex flex-row grow min-h-0 gap-4 p-5 pb-2" class:hidden={$view != "deck" && !($view == "overview" && !hasDevice)}>
 			<div class="flex flex-col grow min-w-0 min-h-0">
 				{#if hasDevice && selectedProfiles[selectedDevice]}
 					<div class:hidden={$inspectedParentAction}>
-						<ProfileHeader {device} profile={selectedProfiles[selectedDevice]} {sections} bind:colour />
+						<ProfileHeader {device} profile={selectedProfiles[selectedDevice]} {sections} {colours} />
 					</div>
 					{#if $inspectedParentAction}
 						<ParentActionView bind:profile={selectedProfiles[selectedDevice]} bind:this={parentActionView} />
@@ -86,8 +119,12 @@
 
 		{#key selectedDevice}
 			{#if hasDevice}
-				<ProfileManager bind:device={devices[selectedDevice]} bind:profile={selectedProfiles[selectedDevice]} bind:sections bind:this={$profileManager} />
+				<div class:hidden={$view != "deck"}>
+					<ProfileManager bind:device={devices[selectedDevice]} bind:profile={selectedProfiles[selectedDevice]} bind:sections bind:this={$profileManager} />
+				</div>
 			{/if}
 		{/key}
 	</main>
+
+	<div id="popups" class="absolute"></div>
 </div>

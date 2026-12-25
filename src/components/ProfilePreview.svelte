@@ -6,6 +6,10 @@
 
 	export let device: DeviceInfo;
 	export let profile: Profile | undefined;
+	/** Size of a key in pixels, including the gap next to it. */
+	export let cell: number = 18;
+	/** Leaves out the body of the deck. */
+	export let plain: boolean = false;
 
 	$: images = Array.from({ length: device.rows * device.columns }, (_, i) => {
 		const instance = profile?.keys[i];
@@ -15,13 +19,16 @@
 </script>
 
 <span
-	class="grid shrink-0 gap-[3px] p-1.5 bg-deck rounded-xl"
+	class="grid shrink-0 {plain ? '' : 'bg-deck'}"
 	style:grid-template-columns="repeat({device.columns}, 1fr)"
-	style:width="{Math.min(device.columns, 8) * 18 + 12}px"
+	style:gap="{cell / 6}px"
+	style:padding="{cell / 3}px"
+	style:border-radius="{cell * 0.62}px"
+	style:width="{device.columns * cell + cell / 2}px"
 	aria-hidden="true"
 >
 	{#each images as image}
-		<span class="block aspect-square overflow-hidden bg-key rounded-[4px]">
+		<span class="block aspect-square overflow-hidden bg-key" style:border-radius="{cell / 4.5}px">
 			{#if image}
 				<img
 					src={image}

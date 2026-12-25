@@ -5,6 +5,7 @@
 	import Popup from "./Popup.svelte";
 
 	import { t } from "$lib/i18n.ts";
+	import { settings } from "$lib/settings";
 	import "$lib/shims.ts";
 
 	import { invoke } from "@tauri-apps/api/core";
@@ -14,13 +15,32 @@
 	import { baseUrl } from "marked-base-url";
 	import { onMount } from "svelte";
 
-	export let id: string;
-	export let details: { repository: string; name: string; author: string; download_url: string | undefined; flags?: { ai_assisted?: boolean } };
-	let readme = `<strong>${$t("plugin_details.loading")}</strong>`;
-	let downloadCount = 0;
+	type Installed = { id: string; name: string; version: string; icon: string; builtin: boolean; registered: boolean; has_settings_interface: boolean };
+	type Details = {
+		repository: string;
+		name: string;
+		author: string;
+		description?: string;
+		download_url: string | undefined;
+		flags?: { ai_assisted?: boolean };
+	};
 
-	export let install: () => void;
+	export let name: string;
+	export let author: string = "";
+	export let icon: string;
+	/** Entry in the open-source plugin list, if there is one. */
+	export let details: Details | undefined = undefined;
+	export let installed: Installed | undefined = undefined;
+	export let update: string | false | undefined = undefined;
+
+	export let install: (() => void) | undefined = undefined;
+	export let remove: () => void;
 	export let close: () => void;
+
+	const owner = details?.repository.split("/")[3];
+
+	let readme = "";
+	let downloadCount = 0;
 
 	// @ts-expect-error
 	const fetch = window.fetchNative ?? window.fetch;
@@ -58,12 +78,15 @@
 	}
 
 	onMount(async () => {
+		if (!details) return;
+		readme = `<strong>${$t("plugin_details.loading")}</strong>`;
 		const repo = details.repository.split("/")[3] + "/" + details.repository.split("/")[4];
 
 		readme = await getReadme(repo);
 
 		const releasesResponse = await fetch("https://api.github.com/repos/" + repo + "/releases");
 		const releases = await releasesResponse.json();
+		if (!Array.isArray(releases)) return;
 		for (const release of releases) {
 			for (const asset of release.assets) {
 				downloadCount += asset.download_count;
@@ -72,64 +95,70 @@
 	});
 </script>
 
-<Popup show label={$t("plugin_details.title", { name: details.name })}>
-	<button class="mr-2 my-1 float-right text-xl text-neutral-300" on:click={close} aria-label={$t("settings.close")}>✕</button>
-	<div class="flex flex-row items-start">
-		<img src={"https://openactionapi.github.io/plugins/icons/" + id + ".png"} alt={details.name} class="size-48 rounded-2xl" />
-		<div class="flex flex-col justify-center h-48 ml-8">
-			<div class="text-3xl text-neutral-200">{details.name}</div>
-			<div class="flex items-center mt-2 text-lg text-neutral-400">
-				<span class="mr-2">{$t("plugin_details.by")}</span>
-				<img src={"https://avatars.githubusercontent.com/" + details.repository.split("/")[3]} alt="Author avatar" class="size-7 mr-1.5 rounded-full" />
-				<a
-					target="_blank"
-					href={"https://github.com/" + details.repository.split("/")[3]}
-					on:click={() => window.open("https://github.com/" + details.repository.split("/")[3])}
-					class="underline"
-				>
-					{details.author}
-					{#if details.repository.split("/")[3] != details.author}
-						({details.repository.split("/")[3]})
-					{/if}
-				</a>
-				{#if details.flags?.ai_assisted}
-					<Robot size="20" class="ml-1.5 text-yellow-500" />
+<Popup show label={$t("plugin_details.title", { name })} on:close={close}>
+	<div slot="header" class="flex flex-row items-center gap-4">
+		<img src={icon} alt="" class="shrink-0 w-20 h-20 object-cover bg-key rounded-3xl" />
+		<div class="min-w-0">
+			<h2 class="font-bold text-2xl leading-tight">{name}</h2>
+			<div class="flex flex-row flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-neutral-400">
+				{#if owner}
+					<button class="flex flex-row items-center gap-1.5 hover:underline" on:click={() => window.open("https://github.com/" + owner)}>
+						<img src={"https://avatars.githubusercontent.com/" + owner} alt="" class="w-5 h-5 rounded-full" />
+						{author}
+					</button>
+				{:else if author}
+					<span>{author}</span>
 				{/if}
-			</div>
-
-			<div class="flex flex-row items-center mt-6">
-				<button
-					on:click={install}
-					class="px-8 py-3 active:translate-y-0.5 text-lg text-neutral-100 bg-indigo-600 hover:bg-indigo-500 transition-colors border border-indigo-500 rounded-l-lg"
-				>
-					{$t("plugin_details.install")}
-				</button>
-
-				<button
-					on:click={() => invoke("open_url", { url: details.download_url ?? details.repository + "/releases/latest" })}
-					class="ml-1 p-3.5 active:translate-y-0.5 text-lg text-neutral-100 bg-indigo-600 hover:bg-indigo-500 transition-colors border border-indigo-500 rounded-r-lg"
-					aria-label={$t("plugin_details.download_latest")}
-				>
-					<ArrowSquareOut size={24} />
-				</button>
-
+				{#if details?.flags?.ai_assisted}
+					<Robot size="18" class="text-yellow-500" />
+				{/if}
+				{#if installed}
+					<span class="whitespace-nowrap">{$t("plugin_details.version", { version: installed.version })}</span>
+				{/if}
 				{#if downloadCount}
-					<div class="flex flex-row ml-6 text-neutral-300">
-						<span class="mr-1 text-lg">{downloadCount}</span>
-						<DownloadSimple size={28} />
-					</div>
+					<span class="flex flex-row items-center gap-1">{downloadCount} <DownloadSimple size={16} /></span>
 				{/if}
 			</div>
 		</div>
 	</div>
 
-	<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
-	<div
-		class="mt-4 p-6 plugin-readme text-neutral-300 border-4 border-neutral-600 rounded-xl"
-		on:click={handleReadmeClick}
-		on:keyup={handleReadmeClick}
-		role="region"
-	>
-		{@html readme}
+	<div class="flex flex-row flex-wrap gap-2 mb-5">
+		{#if install && (!installed || update)}
+			<button class="popup-button bg-(--accent)! text-neutral-800!" on:click={install}>
+				{update ? $t("plugin_details.update", { version: update }) : $t("plugin_details.install")}
+			</button>
+		{/if}
+		{#if installed?.has_settings_interface && installed.registered}
+			<button class="popup-button" on:click={() => invoke("show_settings_interface", { plugin: installed?.id })}>{$t("plugin_manager.plugin_settings")}</button>
+		{/if}
+		{#if installed && !installed.registered}
+			<button class="popup-button" on:click={() => invoke("open_log_directory")}>{$t("plugin_manager.view_logs")}</button>
+		{/if}
+		{#if installed && $settings?.developer}
+			<button class="popup-button" on:click={() => invoke("reload_plugin", { id: installed?.id })}>{$t("plugin_manager.reload")}</button>
+		{/if}
+		{#if details}
+			<button class="popup-button" on:click={() => invoke("open_url", { url: details?.download_url ?? details?.repository + "/releases/latest" })}>
+				<ArrowSquareOut size={18} />
+				GitHub
+			</button>
+		{/if}
+		{#if installed && !installed.builtin}
+			<button class="popup-button text-red-400!" on:click={remove}>{$t("plugin_manager.remove")}</button>
+		{/if}
 	</div>
+
+	{#if details}
+		<!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
+		<div
+			class="p-5 plugin-readme text-neutral-300 bg-neutral-800 rounded-2xl wrap-anywhere"
+			on:click={handleReadmeClick}
+			on:keyup={handleReadmeClick}
+			role="region"
+		>
+			{@html readme}
+		</div>
+	{:else}
+		<p class="text-neutral-400">{installed ? $t("plugin_details.not_listed") : $t("plugin_manager.elgato.tooltip")}</p>
+	{/if}
 </Popup>

@@ -113,7 +113,7 @@
 			<PropertyInspectorView {device} {profile} />
 		{/if}
 	</div>
-	<div id={LOOK_TARGET} class="grow min-h-0 overflow-auto" class:hidden={$keyPanelTab != "look"}></div>
+	<div id={LOOK_TARGET} class="grow min-h-0 panel-scroll" class:hidden={$keyPanelTab != "look"}></div>
 	<div class="flex flex-col grow min-h-0" class:hidden={$keyPanelTab != "add"}>
 		<ActionList
 			bind:this={$actionList}

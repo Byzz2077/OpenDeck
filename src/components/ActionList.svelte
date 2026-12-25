@@ -90,7 +90,7 @@
 </script>
 
 <div class="flex flex-col grow min-h-0">
-	<div class="flex flex-row items-center mx-1 mb-3 bg-neutral-700 rounded-xl focus-within:outline-solid focus-within:outline-2 focus-within:outline-blue-500">
+	<div class="flex flex-row items-center mb-3 bg-neutral-700 rounded-xl focus-within:outline-solid focus-within:outline-2 focus-within:outline-blue-500">
 		<MagnifyingGlass size="13" class="ml-3 mr-1 text-neutral-400" />
 		<input
 			bind:value={query}
@@ -102,7 +102,7 @@
 	</div>
 
 	<span id="action-list-hint" class="sr-only">{$t("action_list.hint")}</span>
-	<div class="grow overflow-auto select-none">
+	<div class="grow min-h-0 panel-scroll select-none">
 		{#each filteredCategories as [name, { icon, actions }] (name)}
 			<details open={name == PRODUCT_NAME || query.trim() != ""}>
 				<summary
@@ -124,7 +124,7 @@
 					<CaretRight size="14" class="caret text-neutral-400 transition-transform" />
 				</summary>
 				<div
-					class="grid grid-cols-3 gap-2 px-1 pt-1 pb-3"
+					class="grid grid-cols-3 gap-2 pt-1 pb-3"
 					role="listbox"
 					aria-label={name}
 					aria-describedby="action-list-hint"
