@@ -14,6 +14,10 @@ fn mime(extension: &str) -> String {
 	}
 }
 
+/// The font of the app, for use by property_inspector.css.
+const FONT_PATH: &str = "/opendeck/geist.woff2";
+const FONT: &[u8] = include_bytes!("../../../static/fonts/geist-latin-wght-normal.woff2");
+
 /// Start a simple webserver to serve files of plugins that run in a browser environment.
 pub async fn init_webserver(prefix: PathBuf) {
 	let prefix = prefix.canonicalize().unwrap();
@@ -32,6 +36,16 @@ pub async fn init_webserver(prefix: PathBuf) {
 	};
 
 	for request in server.incoming_requests() {
+		if request.url() == FONT_PATH {
+			let mut response = Response::from_data(FONT);
+			response.add_header(Header {
+				field: "Content-Type".parse().unwrap(),
+				value: "font/woff2".parse().unwrap(),
+			});
+			let _ = request.respond(response);
+			continue;
+		}
+
 		let Ok(url) = urlencoding::decode(request.url()) else {
 			let _ = request.respond(Response::empty(400));
 			continue;
@@ -75,26 +89,16 @@ pub async fn init_webserver(prefix: PathBuf) {
 			let path = &url[..url.len() - 28];
 
 			let mut content = tokio::fs::read_to_string(path).await.unwrap_or_default();
-			content += concat!("<style>", include_str!("property_inspector.css"), "</style>");
+			content += concat!(
+				"<style>",
+				include_str!("property_inspector.css"),
+				"</style><style id=\"opendeck_component_style\" media=\"not all\">",
+				include_str!("property_inspector_components.css"),
+				"</style><script>",
+				include_str!("property_inspector.js"),
+				"</script>",
+			);
 			content += r#"
-				<script>
-					// Only restyle pages that already have a dark background, as text would become unreadable on others.
-					(() => {
-						const update = () => {
-							// Drawing the colour converts any format, such as oklch, to RGB. Transparent colours are drawn as black.
-							const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
-							context.fillStyle = getComputedStyle(document.body).backgroundColor;
-							context.fillRect(0, 0, 1, 1);
-							const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
-							document.documentElement.classList.toggle("opendeck_theme", 0.3 * r + 0.6 * g + 0.1 * b < 80);
-						};
-						update();
-						window.addEventListener("load", () => {
-							document.documentElement.classList.remove("opendeck_theme");
-							update();
-						});
-					})();
-				</script>
 				<div id="opendeck_iframe_container" style="position: absolute; z-index: 100; top: 0; left: 0; width: 100%; height: 100%; display: none;"></div>
 				<script>
 					const opendeck_window_open = window.open;
