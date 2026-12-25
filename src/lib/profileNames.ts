@@ -15,6 +15,11 @@ function tidy(name: string): string {
 	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
+/** Whether a profile is used internally, such as for drafts. Users cannot choose names that start like this. */
+export function isHiddenProfile(id: string): boolean {
+	return id.startsWith("~");
+}
+
 /** The readable form of a profile ID. Only for display: the ID itself never changes. */
 export function displayName(id: string): string {
 	return tidy(split(id).name);

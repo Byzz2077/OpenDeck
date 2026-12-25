@@ -5,6 +5,7 @@
 	import CaretDown from "phosphor-svelte/lib/CaretDown";
 	import ProfilePreview from "./ProfilePreview.svelte";
 
+	import { assistant, findDraft } from "$lib/assistant";
 	import { t } from "$lib/i18n";
 	import { parseContext } from "$lib/keyPanel";
 	import { displayName, groupProfiles } from "$lib/profileNames";
@@ -36,7 +37,11 @@
 	async function loadProfiles(id: string) {
 		const ids = await invoke<string[]>("get_profiles", { device: id });
 		if (id != targetId) return;
-		profiles = groupProfiles(ids).flatMap(({ groups }) => groups.flatMap(({ pages }) => pages.map((page) => page.id)));
+		// Profiles that are added by the same draft can be chosen as well.
+		const added = findDraft($assistant, context.profile)?.draft.profiles.filter((profile) => profile.new && !ids.includes(profile.target)) ?? [];
+		profiles = groupProfiles([...ids, ...added.map((profile) => profile.target)]).flatMap(({ groups }) =>
+			groups.flatMap(({ pages }) => pages.map((page) => page.id)),
+		);
 		const missing = ids.filter((profile) => !$profilePreviews[id]?.[profile]);
 		if (missing.length) await loadPreviews(id, missing);
 	}

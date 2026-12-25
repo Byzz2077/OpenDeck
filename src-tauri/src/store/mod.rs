@@ -141,6 +141,11 @@ pub struct Settings {
 	pub separatewine: bool,
 	pub developer: bool,
 	pub disableelgato: bool,
+	/// Whether AI apps can see decks and prepare changes.
+	pub assistant: bool,
+	/// Whether an assistant can make small changes without asking.
+	pub assistant_small_changes: bool,
+	pub assistant_press_keys: bool,
 }
 
 impl Default for Settings {
@@ -160,6 +165,9 @@ impl Default for Settings {
 			separatewine: false,
 			developer: false,
 			disableelgato: false,
+			assistant: false,
+			assistant_small_changes: false,
+			assistant_press_keys: false,
 		}
 	}
 }

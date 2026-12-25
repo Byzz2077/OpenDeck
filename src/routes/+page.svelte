@@ -8,8 +8,10 @@
 	import { inspectedParentAction } from "$lib/propertyInspector";
 	import { deviceSelector, profileManager } from "$lib/singletons";
 
+	import AssistantView from "../components/AssistantView.svelte";
 	import DeviceSelector from "../components/DeviceSelector.svelte";
 	import DeviceView from "../components/DeviceView.svelte";
+	import DraftBanner from "../components/DraftBanner.svelte";
 	import JumpTo from "../components/JumpTo.svelte";
 	import KeyPanel from "../components/KeyPanel.svelte";
 	import OverviewView from "../components/OverviewView.svelte";
@@ -20,6 +22,7 @@
 	import ProfileManager from "../components/ProfileManager.svelte";
 	import SettingsView from "../components/SettingsView.svelte";
 
+	import { assistant, findDraft } from "$lib/assistant";
 	import { automaticColours, chosenColours, groupColour, type GroupColours } from "$lib/profileColours";
 	import { findProfileIcons } from "$lib/profileIcons";
 	import { profilePreviews } from "$lib/profilePreviews";
@@ -42,14 +45,17 @@
 	$: groups = sections.flatMap((section) => section.groups);
 	$: icons = findProfileIcons($profilePreviews[selectedDevice]);
 	$: automaticColours(groups, icons).then((names) => (automatic = names));
+	$: opened = findDraft($assistant, selectedProfiles[selectedDevice]?.id);
 	$: colours = { ...automatic, ...$chosenColours[selectedDevice] };
-	$: currentGroup = groups.find(({ pages }) => pages.some(({ id }) => id == selectedProfiles[selectedDevice]?.id));
+	$: currentGroup = groups.find(({ pages }) => pages.some(({ id }) => id == (opened?.profile.target ?? selectedProfiles[selectedDevice]?.id)));
 	$: colour = groupColour(colours, currentGroup);
 
+	$: waiting = $assistant.drafts.filter(({ status }) => status == "ready").length;
 	$: views = [
 		{ id: "deck", label: $t("view.deck") },
 		{ id: "overview", label: $t("view.overview") },
 		{ id: "discover", label: $t("view.discover") },
+		{ id: "assistant", label: $t("view.assistant") },
 	] satisfies { id: View; label: string }[];
 
 	function addAction({ detail }: CustomEvent<{ action: Action; destination: Context | null }>) {
@@ -72,6 +78,9 @@
 					aria-current={$view == id ? "page" : undefined}
 				>
 					{label}
+					{#if id == "assistant" && waiting > 0}
+						<span class="inline-grid place-items-center min-w-5 h-5 ml-1 px-1.5 text-xs font-bold bg-(--accent) text-neutral-800 rounded-full">{waiting}</span>
+					{/if}
 				</button>
 			{/each}
 		</nav>
@@ -88,17 +97,24 @@
 		</div>
 	</header>
 
-	<main class="flex flex-col grow min-h-0 overflow-hidden rounded-[1.75rem] {$view == 'deck' ? 'stage' : 'bg-neutral-800'}">
+	<main class="flex flex-col grow min-h-0 overflow-hidden rounded-[1.75rem] {$view == 'deck' || $view == 'assistant' ? 'stage' : 'bg-neutral-800'}">
 		<PluginManager />
 		{#if $view == "overview" && hasDevice && selectedProfiles[selectedDevice]}
 			<OverviewView {device} {sections} {colours} selected={selectedProfiles[selectedDevice].id} />
 		{/if}
 
+		{#if $view == "assistant"}
+			<AssistantView {devices} bind:selectedDevice selectedProfile={selectedProfiles[selectedDevice]?.id} />
+		{/if}
+
 		<div class="flex flex-row grow min-h-0 gap-4 p-5 pb-2" class:hidden={$view != "deck" && !($view == "overview" && !hasDevice)}>
 			<div class="flex flex-col grow min-w-0 min-h-0">
 				{#if hasDevice && selectedProfiles[selectedDevice]}
+					{#if opened}
+						<DraftBanner draft={opened.draft} target={opened.profile.target} />
+					{/if}
 					<div class:hidden={$inspectedParentAction}>
-						<ProfileHeader {device} profile={selectedProfiles[selectedDevice]} {sections} {colours} />
+						<ProfileHeader draft={opened?.draft} {device} profile={selectedProfiles[selectedDevice]} {sections} {colours} />
 					</div>
 					{#if $inspectedParentAction}
 						<ParentActionView bind:profile={selectedProfiles[selectedDevice]} bind:this={parentActionView} />

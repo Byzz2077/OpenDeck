@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Draft } from "$lib/assistant";
 	import type { DeviceInfo } from "$lib/DeviceInfo";
 	import type { Profile } from "$lib/Profile";
 	import type { ProfileSection } from "$lib/profileNames";
@@ -17,21 +18,35 @@
 	export let profile: Profile;
 	export let sections: ProfileSection[];
 	export let colours: GroupColours;
+	/** The draft that the profile belongs to. */
+	export let draft: Draft | undefined;
 
 	let choosing = false;
 
+	$: target = draft?.profiles.find(({ id }) => id == profile.id)?.target ?? profile.id;
 	$: groups = sections.flatMap((section) => section.groups);
-	$: group = groups.find(({ pages }) => pages.some(({ id }) => id == profile.id));
+	$: group = groups.find(({ pages }) => pages.some(({ id }) => id == target));
 
 	// Pages of one set share the colour of the first page.
-	$: colourKey = group?.pages[0].id ?? profile.id;
+	$: colourKey = group?.pages[0].id ?? target;
 	$: colourName = colours[colourKey];
 </script>
 
 <div class="flex flex-row flex-wrap items-center gap-x-4 gap-y-2 min-h-12 pl-3">
-	<h1 class="min-w-0 truncate font-bold text-4xl tracking-tight text-neutral-200">{group?.name ?? displayName(profile.id)}</h1>
+	<h1 class="min-w-0 truncate font-bold text-4xl tracking-tight text-neutral-200">{draft ? displayName(target) : (group?.name ?? displayName(target))}</h1>
 
-	{#if group && group.pages.length > 1}
+	{#if draft && draft.profiles.length > 1}
+		<div class="flex flex-row flex-wrap gap-1.5" role="group">
+			{#each draft.profiles.filter((other) => other.target != target) as { id, target: name } (id)}
+				<button
+					class="h-10 px-4 font-semibold text-neutral-200 bg-black/35 hover:bg-black/50 transition-colors rounded-full"
+					on:click={() => $profileManager?.setProfile(id)}
+				>
+					{displayName(name)}
+				</button>
+			{/each}
+		</div>
+	{:else if !draft && group && group.pages.length > 1}
 		<div class="flex flex-row gap-1.5" role="group">
 			{#each group.pages as { id, label, number } (id)}
 				<button

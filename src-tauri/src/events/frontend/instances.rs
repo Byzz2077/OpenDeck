@@ -1,5 +1,6 @@
 use super::Error;
 
+use crate::assistant::drafts::note_user_edit;
 use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context, config_dir};
 use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_profile_now};
 
@@ -19,6 +20,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 	}
 
 	let mut locks = acquire_locks_mut().await;
+	note_user_edit(&context);
 	let slot = get_slot_mut(&context, &mut locks).await?;
 
 	if let Some(parent) = slot {
@@ -204,8 +206,10 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 
 	let dst = get_slot_mut(&destination, &mut locks).await?;
 	*dst = Some(new.clone());
+	note_user_edit(&destination);
 
 	if !retain {
+		note_user_edit(&source);
 		let src = get_slot_mut(&source, &mut locks).await?;
 		if let Some(old) = src {
 			let _ = crate::events::outbound::will_appear::will_disappear(old, true).await;
@@ -235,6 +239,7 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 #[command]
 pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
+	note_user_edit(&(&context).into());
 	let slot = get_slot_mut(&(&context).into(), &mut locks).await?;
 	let Some(instance) = slot else {
 		return Ok(());
@@ -311,6 +316,7 @@ pub async fn update_state(app: &AppHandle, context: ActionContext, locks: &mut L
 #[command]
 pub async fn set_state(context: ActionContext, index: u16, state: ActionState) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
+	note_user_edit(&(&context).into());
 	let reference = get_instance_mut(&context, &mut locks).await?.unwrap();
 	reference.states[index as usize] = state;
 	let clone = reference.clone();
@@ -323,6 +329,7 @@ pub async fn set_state(context: ActionContext, index: u16, state: ActionState) -
 #[command]
 pub async fn set_instance_settings(app: AppHandle, context: ActionContext, settings: serde_json::Value) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
+	note_user_edit(&(&context).into());
 	let Some(instance) = get_instance_mut(&context, &mut locks).await? else {
 		return Ok(());
 	};
@@ -336,6 +343,7 @@ pub async fn set_instance_settings(app: AppHandle, context: ActionContext, setti
 #[command]
 pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_ms: u64) -> Result<serde_json::Value, Error> {
 	let mut locks = acquire_locks_mut().await;
+	note_user_edit(&(&parent_context).into());
 	let Some(parent) = get_instance_mut(&parent_context, &mut locks).await? else {
 		return Ok(serde_json::Value::Null);
 	};

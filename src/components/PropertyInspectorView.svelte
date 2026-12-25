@@ -5,7 +5,7 @@
 
 	import { t } from "$lib/i18n";
 	import { getWebserverUrl, getWebSocketPort } from "$lib/ports";
-	import { inspectedInstance } from "$lib/propertyInspector";
+	import { inspectedInstance, profileRevision } from "$lib/propertyInspector";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
@@ -201,17 +201,19 @@
 			{$inspectedInstance ? $t("key_panel.no_settings") : $t("key_panel.none.hint")}
 		</div>
 	{/if}
-	{#each instances as instance (instance.context)}
-		{#if instance.action.property_inspector}
-			<iframe
-				title={$t("property_inspector.title")}
-				class="w-full h-full hidden"
-				class:block!={$inspectedInstance == instance.context}
-				src={getWebserverUrl(instance.action.property_inspector + "|opendeck_property_inspector")}
-				name={instance.context}
-				bind:this={iframes[instance.context]}
-				on:load={(event) => iframeOnLoad(event, instance)}
-			/>
-		{/if}
-	{/each}
+	{#key $profileRevision}
+		{#each instances as instance (instance.context)}
+			{#if instance.action.property_inspector}
+				<iframe
+					title={$t("property_inspector.title")}
+					class="w-full h-full hidden"
+					class:block!={$inspectedInstance == instance.context}
+					src={getWebserverUrl(instance.action.property_inspector + "|opendeck_property_inspector")}
+					name={instance.context}
+					bind:this={iframes[instance.context]}
+					on:load={(event) => iframeOnLoad(event, instance)}
+				/>
+			{/if}
+		{/each}
+	{/key}
 </div>

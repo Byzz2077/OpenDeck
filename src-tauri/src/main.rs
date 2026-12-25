@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod application_watcher;
+mod assistant;
 mod device_sleep;
 mod elgato;
 mod encoder_layouts;
@@ -61,6 +62,15 @@ fn hide_window(app: &AppHandle) -> Result<(), tauri::Error> {
 
 #[tokio::main]
 async fn main() {
+	let mut arguments = std::env::args().skip(1);
+	if arguments.next().as_deref() == Some("--mcp") {
+		if let Err(error) = assistant::bridge::run(&arguments.next().unwrap_or_default()).await {
+			eprintln!("{error}");
+		}
+		// Reading from standard input would otherwise keep the process alive.
+		std::process::exit(0);
+	}
+
 	log_panics::init();
 	let _ = fix_path_env::fix();
 
@@ -114,6 +124,15 @@ async fn main() {
 			frontend::settings::get_build_info,
 			frontend::settings::backup_config_directory,
 			frontend::settings::restore_config_directory,
+			assistant::commands::get_assistant,
+			assistant::commands::get_draft_changes,
+			assistant::commands::accept_draft,
+			assistant::commands::undo_draft,
+			assistant::commands::deny_draft,
+			assistant::commands::restore_draft,
+			assistant::commands::request_draft_changes,
+			assistant::commands::get_assistant_setup,
+			assistant::commands::connect_claude,
 		])
 		.setup(|app| {
 			APP_HANDLE.set(app.handle().clone()).unwrap();
@@ -241,6 +260,7 @@ If you have already donated, thank you so much for your support!"#,
 			application_watcher::init_application_watcher();
 			device_sleep::init_device_sleep();
 			power_events::init_power_events();
+			tokio::spawn(assistant::init());
 
 			let label = IconMenuItemBuilder::with_id("label", PRODUCT_NAME)
 				.icon(app.default_window_icon().unwrap().clone())

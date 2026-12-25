@@ -11,10 +11,8 @@
 	import InstanceEditor from "./InstanceEditor.svelte";
 
 	import { t } from "$lib/i18n";
-	import { isSameSlot, keyPanelMode, LOOK_TARGET, parseContext } from "$lib/keyPanel";
+	import { describeInstance, isSameSlot, keyPanelMode, LOOK_TARGET, parseContext } from "$lib/keyPanel";
 	import { portal } from "$lib/portal";
-	import { linkedProfile } from "$lib/profileIcons";
-	import { linkName } from "$lib/profileNames";
 	import { copiedItem, inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
 	import { CanvasLock, renderImage } from "$lib/rendererHelper";
 	import { settings } from "$lib/settings";
@@ -208,8 +206,7 @@
 		await invoke("trigger_virtual_press", { context });
 	}
 
-	$: linkTarget = linkedProfile(slot?.settings);
-	$: touchPointLabel = state?.text_override || (linkTarget ? linkName(linkTarget, context?.profile) : state?.text || slot?.action.name);
+	$: touchPointLabel = slot ? describeInstance(slot, context?.profile) : "";
 
 	$: accessibleLabel =
 		label + (slot ? ": " + slot.action.name + (state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "") : "");

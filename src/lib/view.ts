@@ -1,7 +1,13 @@
 import { type Writable, writable } from "svelte/store";
 
-export type View = "deck" | "overview" | "discover";
+export type View = "deck" | "overview" | "discover" | "assistant";
 export const view: Writable<View> = writable("deck");
+
+/** The draft that is shown in the Assistant, or the most recent one. */
+export const selectedDraft: Writable<number | null> = writable(null);
+
+/** Searches for something in Discover once it is shown. */
+export const discoverQuery: Writable<string> = writable("");
 
 const STORAGE_KEY = "opendeck_deck_scale";
 export const MIN_DECK_SCALE = 0.5;

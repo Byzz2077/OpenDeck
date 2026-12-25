@@ -11,9 +11,9 @@
 	import ProfilePreview from "./ProfilePreview.svelte";
 
 	import { t } from "$lib/i18n";
-	import { groupProfiles, type ProfileSection } from "$lib/profileNames";
+	import { groupProfiles, isHiddenProfile, type ProfileSection } from "$lib/profileNames";
 	import { loadPreviews, profilePreviews, updatePreview } from "$lib/profilePreviews";
-	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
+	import { inspectedInstance, inspectedParentAction, profileRevision } from "$lib/propertyInspector";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
@@ -56,11 +56,13 @@
 		profile = selected;
 		if (previous && previous != id) loadPreviews(device.id, [previous]);
 
-		let folder = id.includes("/") ? id.split("/")[0] : "";
-		if (folders[folder]) {
-			if (!folders[folder].includes(id)) folders[folder].push(id);
-		} else folders[folder] = [id];
-		folders = folders;
+		if (!isHiddenProfile(id)) {
+			let folder = id.includes("/") ? id.split("/")[0] : "";
+			if (folders[folder]) {
+				if (!folders[folder].includes(id)) folders[folder].push(id);
+			} else folders[folder] = [id];
+			folders = folders;
+		}
 
 		$inspectedInstance = null;
 	}
@@ -69,6 +71,13 @@
 		try {
 			profile = await invoke("get_selected_profile", { device: device.id });
 		} catch {}
+	});
+
+	listen("profiles_changed", async () => {
+		$inspectedInstance = $inspectedParentAction = null;
+		previewedIds = "";
+		await getProfiles(device);
+		$profileRevision++;
 	});
 
 	async function deleteProfile(id: string) {

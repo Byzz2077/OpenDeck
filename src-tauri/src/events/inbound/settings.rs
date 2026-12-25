@@ -14,6 +14,9 @@ pub async fn set_settings(event: super::ContextAndPayloadEvent<serde_json::Value
 
 	if let Some(instance) = get_instance_mut(&event.context, &mut locks).await? {
 		instance.settings = event.payload;
+		if from_property_inspector {
+			crate::assistant::drafts::note_user_edit(&(&event.context).into());
+		}
 		outbound::did_receive_settings(instance, !from_property_inspector).await?;
 		mark_profile_stale(&event.context.device, &mut locks).await?;
 	}

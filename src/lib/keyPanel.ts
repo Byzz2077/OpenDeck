@@ -3,6 +3,8 @@ import type { Context } from "./Context.ts";
 import type { DeviceInfo } from "./DeviceInfo.ts";
 import type { Profile } from "./Profile.ts";
 
+import { linkedProfile } from "./profileIcons.ts";
+import { linkName } from "./profileNames.ts";
 import { inspectedInstance } from "./propertyInspector.ts";
 
 import { type Writable, writable } from "svelte/store";
@@ -36,6 +38,13 @@ export function describeSlot({ controller, position }: Context, device: DeviceIn
 	if (controller == "Infobar") return t("device_view.infobar");
 	const keys = device.rows * device.columns;
 	return position >= keys ? `${t("device_view.touchpoint")} ${position - keys + 1}` : `${t("device_view.key")} ${position + 1}`;
+}
+
+/** What is written on a slot without a display, such as a touch point. */
+export function describeInstance(instance: ActionInstance, profile: string | undefined): string {
+	const state = instance.states[instance.current_state];
+	const target = linkedProfile(instance.settings);
+	return state?.text_override || (target ? linkName(target, profile) : state?.text || instance.action.name);
 }
 
 export function slotsOf(profile: Profile, controller: string): (ActionInstance | null)[] {

@@ -15,6 +15,9 @@ inspectedInstance.subscribe(async (value) => {
 	old = value;
 });
 
+/** Changes when instances were replaced from outside of the UI, so that property inspectors are loaded again. */
+export const profileRevision: Writable<number> = writable(0);
+
 export const inspectedParentAction: Writable<Context | null> = writable(null);
 
 export const openContextMenu: Writable<{ context: Context; x: number; y: number } | null> = writable(null);

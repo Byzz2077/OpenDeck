@@ -1,13 +1,13 @@
 use super::Error;
 
 use crate::shared::DEVICES;
-use crate::store::profiles::{PROFILE_STORES, acquire_locks, acquire_locks_mut, get_device_profiles, save_profile_now};
+use crate::store::profiles::{PROFILE_STORES, acquire_locks, acquire_locks_mut, get_device_profiles, is_hidden_profile, save_profile_now};
 
 use tauri::{AppHandle, Emitter, Manager, command};
 
 #[command]
 pub fn get_profiles(device: &str) -> Result<Vec<String>, Error> {
-	Ok(get_device_profiles(device)?)
+	Ok(get_device_profiles(device)?.into_iter().filter(|id| !is_hidden_profile(id)).collect())
 }
 
 #[command]
@@ -107,6 +107,9 @@ pub async fn rename_profile(device: String, old_id: String, new_id: String, reta
 	}
 
 	locks.profile_stores.rename_profile(&DEVICES.get(&device).unwrap(), &old_id, &new_id, retain).await?;
+	if !retain {
+		crate::assistant::drafts::note_rename(&device, &old_id, &new_id);
+	}
 
 	Ok(())
 }

@@ -10,7 +10,7 @@
 	import { getWebserverUrl } from "$lib/ports";
 	import { localisations } from "$lib/settings";
 	import { actionList, deviceSelector, PRODUCT_NAME } from "$lib/singletons";
-	import { view } from "$lib/view";
+	import { discoverQuery, view } from "$lib/view";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { onOpenUrl } from "@tauri-apps/plugin-deep-link";
@@ -226,6 +226,10 @@
 	}
 
 	let query: string = "";
+	$: if ($discoverQuery) {
+		query = $discoverQuery;
+		$discoverQuery = "";
+	}
 
 	onOpenUrl((urls: string[]) => {
 		if (!urls[0].includes("installPlugin/")) return;
