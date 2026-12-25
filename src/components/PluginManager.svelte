@@ -6,6 +6,7 @@
 	import Popup from "./Popup.svelte";
 
 	import { t } from "$lib/i18n";
+	import { installedReleases, installedTag, rememberRelease } from "$lib/installedReleases";
 	import { getWebserverUrl } from "$lib/ports";
 	import { localisations } from "$lib/settings";
 	import { actionList, deviceSelector, PRODUCT_NAME } from "$lib/singletons";
@@ -23,7 +24,7 @@
 		if (visible) installed = await invoke("list_plugins");
 	}, 1e3);
 
-	async function installPlugin(name: string, url: string | null, file: string | null, fallback_id: string | null) {
+	async function installPlugin(name: string, url: string | null, file: string | null, fallback_id: string | null): Promise<boolean> {
 		if (
 			!file &&
 			!(await ask($t("plugin_manager.install.prompt"), {
@@ -32,7 +33,7 @@
 				cancelLabel: $t("dialog.no"),
 			}))
 		)
-			return;
+			return false;
 		try {
 			await invoke("install_plugin", { url, file, fallback_id });
 			message($t("plugin_manager.install.success", { name }), {
@@ -41,8 +42,10 @@
 			});
 			$actionList?.reload();
 			installed = await invoke("list_plugins");
+			return true;
 		} catch (error: any) {
 			message(error, { title: $t("plugin_manager.install.error", { name }), buttons: { ok: $t("dialog.ok") } });
+			return false;
 		}
 	}
 
@@ -114,7 +117,11 @@
 			}
 		}
 
-		await installPlugin(plugin.name, selected.browser_download_url, null, id);
+		if (!(await installPlugin(plugin.name, selected.browser_download_url, null, id))) return;
+		const current = installed.find((v) => shortId(v.id) == id);
+		if (!current) return;
+		rememberRelease(current.id, release.tag_name, current.version);
+		availableUpdates = { ...availableUpdates, [current.id]: false };
 	}
 
 	async function installPluginElgato(plugin: any) {
@@ -165,6 +172,7 @@
 			const release = await res.json();
 
 			const normalizeVersion = (v: string) => v.replace(/^v/, "").replace(/^(\d+\.\d+\.\d+)\.\d+$/, "$1");
+			if (installedTag($installedReleases, plugin) == release.tag_name) return false;
 			if (normalizeVersion(release.tag_name) != normalizeVersion(plugin.version)) {
 				return release.tag_name.replace(/^v/, "");
 			} else {
@@ -242,6 +250,7 @@
 		details?: GitHubPlugin;
 		archive?: ArchivePlugin;
 		installed?: any;
+		version?: string;
 	};
 
 	const shortId = (id: string) => (id.endsWith(".sdPlugin") ? id.slice(0, -9) : id);
@@ -257,6 +266,7 @@
 				icon: getWebserverUrl(plugin.icon),
 				details,
 				installed: plugin,
+				version: installedTag($installedReleases, plugin)?.replace(/^v/, "") ?? plugin.version,
 			};
 		})
 		.sort((a, b) => Number(b.installed.builtin) - Number(a.installed.builtin) || a.name.localeCompare(b.name));
@@ -365,7 +375,7 @@
 					<ListedPlugin
 						icon={entry.icon}
 						name={entry.name}
-						detail={section == "installed" ? $t("plugin_details.version", { version: entry.installed.version }) : entry.author}
+						detail={section == "installed" ? $t("plugin_details.version", { version: entry.version }) : entry.author}
 						description={section == "installed" ? undefined : entry.details?.description}
 						installed={section != "installed" && entry.installed != undefined}
 						disconnected={section == "installed" && !entry.installed.registered}
@@ -393,6 +403,7 @@
 			icon={entry.icon}
 			details={entry.details}
 			installed={entry.installed}
+			version={installedById[entry.id]?.version}
 			update={entry.installed ? availableUpdates[entry.installed.id] : undefined}
 			install={entry.details || entry.archive ? () => install(entry) : undefined}
 			remove={() => removePlugin(entry.installed)}

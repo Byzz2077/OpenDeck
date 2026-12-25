@@ -31,6 +31,7 @@
 	/** Entry in the open-source plugin list, if there is one. */
 	export let details: Details | undefined = undefined;
 	export let installed: Installed | undefined = undefined;
+	export let version: string = installed?.version ?? "";
 	export let update: string | false | undefined = undefined;
 
 	export let install: (() => void) | undefined = undefined;
@@ -113,7 +114,7 @@
 					<Robot size="18" class="text-yellow-500" />
 				{/if}
 				{#if installed}
-					<span class="whitespace-nowrap">{$t("plugin_details.version", { version: installed.version })}</span>
+					<span class="whitespace-nowrap">{$t("plugin_details.version", { version })}</span>
 				{/if}
 				{#if downloadCount}
 					<span class="flex flex-row items-center gap-1">{downloadCount} <DownloadSimple size={16} /></span>
