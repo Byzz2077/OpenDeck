@@ -1,0 +1,275 @@
+/*
+ * Gives property inspectors the look of the app.
+ *
+ * Nothing here is specific to a plugin. Rules target the elements that forms are made of, and the markup of sdpi.css, the
+ * stylesheet that most Stream Deck plugins are built with. Plugins that use neither keep their own layout.
+ *
+ * The class is added by property_inspector.js, and only to pages with a dark background, as text would become unreadable on
+ * others.
+ */
+
+@font-face {
+	font-family: "Geist";
+	src: url("/opendeck/geist.woff2") format("woff2");
+	font-weight: 100 900;
+}
+
+::-webkit-scrollbar {
+	width: 10px;
+	height: 10px;
+}
+
+::-webkit-scrollbar-button {
+	display: none;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+	background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+	border: 3px solid transparent;
+	border-radius: 5px;
+	background: #5d5866 content-box;
+}
+
+html.opendeck_theme {
+	--opendeck-surface: #232126;
+	--opendeck-control: #34313a;
+	--opendeck-control-hover: #46424e;
+	--opendeck-text: #f1eff4;
+	--opendeck-muted: #b3afba;
+	--opendeck-accent: #b9a7ff;
+	--opendeck-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23b3afba' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E");
+	--opendeck-switch-off: radial-gradient(circle 10px at 14px 14px, #dedae3 96%, transparent) #55515e;
+	--opendeck-switch-on: radial-gradient(circle 10px at 32px 14px, #1c1b1e 96%, transparent) var(--opendeck-accent);
+
+	color-scheme: dark;
+	accent-color: var(--opendeck-accent);
+	background: var(--opendeck-surface) !important;
+}
+
+html.opendeck_theme body {
+	margin: 0 !important;
+	padding: 3px !important;
+	background: transparent !important;
+	color: var(--opendeck-text);
+	font-family: "Geist", system-ui, sans-serif !important;
+	font-size: 15px;
+}
+
+/* Form controls */
+
+html.opendeck_theme :is(label, button, input, select, textarea, h1, h2, h3, h4, p, summary) {
+	font-family: "Geist", system-ui, sans-serif !important;
+}
+
+html.opendeck_theme :is(select, textarea, button, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="hidden"])) {
+	box-sizing: border-box !important;
+	min-width: 0;
+	max-width: 100% !important;
+	min-height: 42px !important;
+	padding: 8px 14px !important;
+	border: 0 !important;
+	border-radius: 13px !important;
+	background-color: var(--opendeck-control) !important;
+	color: var(--opendeck-text) !important;
+	font-size: 15px !important;
+	font-weight: 500 !important;
+	line-height: 1.4 !important;
+}
+
+html.opendeck_theme select.opendeck_select {
+	appearance: none !important;
+	padding-right: 38px !important;
+	background-image: var(--opendeck-caret) !important;
+	background-repeat: no-repeat !important;
+	background-position: right 13px center !important;
+	background-size: 16px !important;
+	text-overflow: ellipsis;
+}
+
+html.opendeck_theme button:hover,
+html.opendeck_theme select:hover {
+	background-color: var(--opendeck-control-hover) !important;
+}
+
+html.opendeck_theme :is(select, textarea, input, button):focus-visible {
+	outline: 2px solid var(--opendeck-accent) !important;
+	outline-offset: 1px !important;
+}
+
+html.opendeck_theme input[type="range"] {
+	appearance: none !important;
+	height: 28px !important;
+	margin: 0 !important;
+	background: transparent !important;
+}
+
+html.opendeck_theme input[type="range"]::-webkit-slider-runnable-track {
+	height: 6px !important;
+	border: 0 !important;
+	border-radius: 3px !important;
+	background: var(--opendeck-control-hover) !important;
+}
+
+html.opendeck_theme input[type="range"]::-webkit-slider-thumb {
+	appearance: none !important;
+	width: 18px !important;
+	height: 18px !important;
+	margin-top: -6px !important;
+	border: 0 !important;
+	border-radius: 50% !important;
+	background: var(--opendeck-accent) !important;
+}
+
+/* sdpi.css: a label above each control instead of a narrow column next to it */
+
+html.opendeck_theme .sdpi-wrapper {
+	margin: 0 !important;
+	overflow: visible !important;
+}
+
+html.opendeck_theme .sdpi-item {
+	display: flex !important;
+	flex-direction: column !important;
+	align-items: stretch !important;
+	gap: 7px;
+	min-height: 0 !important;
+	max-width: none !important;
+	margin: 0 0 16px !important;
+}
+
+html.opendeck_theme .sdpi-item.hidden,
+html.opendeck_theme .sdpi-item[hidden],
+html.opendeck_theme .sdpi-item[style*="display: none"] {
+	display: none !important;
+}
+
+html.opendeck_theme .sdpi-item > .sdpi-item-label {
+	flex: none !important;
+	width: auto !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	color: var(--opendeck-muted) !important;
+	font-size: 14px !important;
+	font-weight: 500 !important;
+	letter-spacing: normal !important;
+	text-align: left !important;
+}
+
+html.opendeck_theme .sdpi-item > .sdpi-item-label::after {
+	content: none !important;
+}
+
+html.opendeck_theme .sdpi-item > :is(.sdpi-item-value, select, input:not([type="checkbox"], [type="radio"]), textarea) {
+	flex: none !important;
+	width: 100% !important;
+	min-width: 0 !important;
+	max-width: none !important;
+	margin: 0 !important;
+}
+
+html.opendeck_theme .sdpi-item > div.sdpi-item-value {
+	padding: 0 !important;
+	background: transparent !important;
+}
+
+/* Choices become buttons */
+
+html.opendeck_theme .sdpi-item > .sdpi-item-value:has(input[type="radio"]) {
+	display: flex !important;
+	flex-wrap: wrap;
+	justify-content: flex-start !important;
+	gap: 7px;
+}
+
+html.opendeck_theme .sdpi-item .sdpi-item-child {
+	position: relative;
+	display: inline-flex !important;
+	align-items: center;
+	margin: 0 !important;
+	padding: 0 !important;
+}
+
+html.opendeck_theme .sdpi-item input[type="radio"] {
+	position: absolute !important;
+	display: block !important;
+	opacity: 0;
+}
+
+html.opendeck_theme .sdpi-item input[type="radio"] + label {
+	display: inline-flex !important;
+	align-items: center;
+	width: auto !important;
+	height: 40px !important;
+	margin: 0 !important;
+	padding: 0 15px !important;
+	border-radius: 13px;
+	background: var(--opendeck-control);
+	color: var(--opendeck-text) !important;
+	font-size: 15px !important;
+	font-weight: 500 !important;
+	cursor: pointer;
+}
+
+html.opendeck_theme .sdpi-item input[type="radio"] + label::after,
+html.opendeck_theme .sdpi-item input[type="radio"] + label > span:empty {
+	display: none !important;
+}
+
+html.opendeck_theme .sdpi-item input[type="radio"]:checked + label {
+	background: var(--opendeck-text);
+	color: #1c1b1e !important;
+}
+
+/* Checkboxes become switches */
+
+html.opendeck_theme input[type="checkbox"]:not([hidden]) + label > span:empty,
+html.opendeck_theme input[type="checkbox"].opendeck_switch {
+	appearance: none !important;
+	box-sizing: border-box !important;
+	display: inline-block !important;
+	flex: none !important;
+	width: 46px !important;
+	height: 28px !important;
+	margin: 0 !important;
+	border: 0 !important;
+	border-radius: 14px !important;
+	background: var(--opendeck-switch-off) !important;
+	vertical-align: middle;
+	cursor: pointer;
+}
+
+html.opendeck_theme input[type="checkbox"]:checked:not([hidden]) + label > span:empty,
+html.opendeck_theme input[type="checkbox"].opendeck_switch:checked {
+	background: var(--opendeck-switch-on) !important;
+}
+
+/* Suggestions for text fields, in place of the dropdown of the browser. See property_inspector.js. */
+
+.opendeck_suggestions {
+	position: fixed;
+	z-index: 90;
+	box-sizing: border-box;
+	max-height: 240px;
+	padding: 5px;
+	border-radius: 15px;
+	overflow-y: auto;
+	background: #46424e;
+	box-shadow: 0 12px 28px rgb(0 0 0 / 0.5);
+	font: 500 15px "Geist", system-ui, sans-serif;
+}
+
+.opendeck_suggestions div {
+	padding: 9px 11px;
+	border-radius: 10px;
+	overflow-wrap: anywhere;
+	color: #f1eff4;
+	cursor: pointer;
+}
+
+.opendeck_suggestions div:is(:hover, .active) {
+	background: #5d5866;
+}

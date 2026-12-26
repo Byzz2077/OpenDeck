@@ -1,0 +1,85 @@
+name: "test"
+
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Branch to test
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          ref: ${{ inputs.ref }}
+
+      - name: install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: setup Deno
+        uses: denoland/setup-deno@v1
+        with:
+          deno-version: v2.x
+
+      - name: install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libudev-dev xdg-utils libdbus-1-dev webkit2gtk-driver xvfb dbus
+
+      - name: install tauri-driver
+        run: command -v tauri-driver || cargo install tauri-driver --locked
+
+      - name: install frontend dependencies
+        run: deno install
+
+      - name: check frontend
+        run: deno task check
+
+      - name: check tests and scripts
+        working-directory: tests
+        run: deno check . ../scripts/update_upstream.ts
+
+      - name: build app
+        run: deno task tauri build --debug --no-bundle
+
+      - name: run unit tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: run tests of the update script
+        working-directory: tests
+        run: deno test --allow-all update_upstream_test.ts
+
+      - name: run end-to-end tests
+        working-directory: tests
+        env:
+          E2E_SCREENSHOTS: ${{ runner.temp }}/screenshots
+        run: deno task e2e
+
+      - name: upload screenshots of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
+          retention-days: 3

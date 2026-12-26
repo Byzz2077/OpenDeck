@@ -431,12 +431,17 @@ pub fn initialise_plugins() {
 	if let Ok(Ok(entries)) = APP_HANDLE.get().unwrap().path().resolve("plugins", tauri::path::BaseDirectory::Resource).map(fs::read_dir) {
 		for entry in entries.flatten() {
 			if let Err(error) = (|| -> Result<(), anyhow::Error> {
-				let builtin_version = semver::Version::parse(&serde_json::from_slice::<manifest::PluginManifest>(&fs::read(entry.path().join("manifest.json"))?)?.version)?;
+				let builtin_manifest = fs::read(entry.path().join("manifest.json"))?;
+				let builtin_version = semver::Version::parse(&serde_json::from_slice::<manifest::PluginManifest>(&builtin_manifest)?.version)?;
 				let existing_path = plugin_dir.join(entry.file_name());
 				if (|| -> Result<(), anyhow::Error> {
-					let existing_version = semver::Version::parse(&serde_json::from_slice::<manifest::PluginManifest>(&fs::read(existing_path.join("manifest.json"))?)?.version)?;
+					let existing_manifest = fs::read(existing_path.join("manifest.json"))?;
+					let existing_version = semver::Version::parse(&serde_json::from_slice::<manifest::PluginManifest>(&existing_manifest)?.version)?;
 					if existing_version < builtin_version {
 						Err(anyhow::anyhow!("builtin version is newer than existing version"))
+					} else if existing_version == builtin_version && existing_manifest != builtin_manifest {
+						// Builds between two releases share a version number.
+						Err(anyhow::anyhow!("builtin plugin differs from existing plugin"))
 					} else {
 						Ok(())
 					}

@@ -12,6 +12,9 @@ export type Settings = {
 	separatewine: boolean;
 	developer: boolean;
 	disableelgato: boolean;
+	assistant: boolean;
+	assistant_small_changes: boolean;
+	assistant_press_keys: boolean;
 };
 
 import { invoke } from "@tauri-apps/api/core";

@@ -2,7 +2,7 @@
 	"Name": "OpenDeck Starter Pack",
 	"Description": "OpenDeck starter pack plugin",
 	"Author": "Aman Khanna (nekename)",
-	"Version": "2.14.3",
+	"Version": "2.14.4",
 	"CodePaths": {
 		"x86_64-pc-windows-msvc": "x86_64-pc-windows-msvc/bin/opendeck-starterpack.exe",
 		"x86_64-apple-darwin": "x86_64-apple-darwin/bin/opendeck-starterpack",
@@ -65,9 +65,8 @@
 			"States": [{ "Image": "actionDefaultImage" }],
 			"Controllers": ["Keypad", "Encoder"],
 			"SupportedInMultiActions": true,
-			"Tooltip": "Switch the selected profile",
-			"UUID": "com.amansprojects.starterpack.switchprofile",
-			"PropertyInspectorPath": "propertyInspector/switchProfile.html"
+			"Tooltip": "Switch to another profile, or to a second one when held",
+			"UUID": "com.amansprojects.starterpack.switchprofile"
 		},
 		{
 			"Icon": "icons/deviceBrightness",

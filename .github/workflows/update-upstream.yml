@@ -1,0 +1,94 @@
+name: "update from upstream"
+
+# Prepares a pull request for each new release of the original project. See scripts/update_upstream.ts.
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-upstream
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      status: ${{ steps.prepare.outputs.status }}
+      tag: ${{ steps.prepare.outputs.tag }}
+      candidate: ${{ steps.prepare.outputs.candidate }}
+      details: ${{ steps.prepare.outputs.details }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: setup Deno
+        uses: denoland/setup-deno@v1
+        with:
+          deno-version: v2.x
+
+      - name: set author
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: merge the latest release
+        id: prepare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: deno run --allow-all --no-config scripts/update_upstream.ts prepare
+
+  test:
+    needs: prepare
+    if: needs.prepare.outputs.status == 'merged'
+    uses: ./.github/workflows/test.yml
+    with:
+      ref: ${{ needs.prepare.outputs.candidate }}
+
+  installer:
+    needs: prepare
+    if: needs.prepare.outputs.status == 'merged'
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      ref: ${{ needs.prepare.outputs.candidate }}
+
+  report:
+    needs: [prepare, test, installer]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.status != 'none' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: setup Deno
+        uses: denoland/setup-deno@v1
+        with:
+          deno-version: v2.x
+
+      - name: set author
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: open or update the pull request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STATUS: ${{ needs.prepare.outputs.status }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          DETAILS: ${{ needs.prepare.outputs.details }}
+          PASSED: ${{ needs.test.result == 'success' && needs.installer.result == 'success' }}
+        run: deno run --allow-all --no-config scripts/update_upstream.ts report

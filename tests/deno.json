@@ -1,0 +1,6 @@
+{
+	"nodeModulesDir": "none",
+	"tasks": {
+		"e2e": "xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session deno test --allow-all e2e"
+	}
+}

@@ -1,8 +1,20 @@
 //! Non-spec OpenDeck-specific protocols are used in this file.
+//! The settings of this action are edited in the app itself, by ProfileSwitchEditor.svelte.
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
 
 use openaction::*;
 
 use serde::{Deserialize, Serialize};
+use tokio::task::JoinHandle;
+
+const HOLD_DURATION: Duration = Duration::from_millis(500);
+
+/// Keys that are currently pressed and have a profile to open when held.
+static PRESSED: LazyLock<Mutex<HashMap<InstanceId, JoinHandle<()>>>> =
+	LazyLock::new(Mutex::default);
 
 #[derive(Serialize)]
 struct SwitchProfileEvent {
@@ -16,8 +28,35 @@ struct SwitchProfileEvent {
 pub struct SwitchProfileSettings {
 	device: Option<String>,
 	profile: Option<String>,
+	hold: Option<String>,
 	anticlockwise: Option<String>,
 	clockwise: Option<String>,
+}
+
+fn switch_to(
+	profile: &Option<String>,
+	instance: &Instance,
+	settings: &SwitchProfileSettings,
+) -> SwitchProfileEvent {
+	SwitchProfileEvent {
+		event: "switchProfile",
+		device: settings
+			.device
+			.as_deref()
+			.unwrap_or(&instance.device_id)
+			.to_owned(),
+		profile: profile.as_deref().unwrap_or("Default").to_owned(),
+	}
+}
+
+/// Stops waiting for a key to be held. Returns whether it already was.
+fn release(instance: &Instance) -> bool {
+	let Some(timer) = PRESSED.lock().unwrap().remove(&instance.instance_id) else {
+		return false;
+	};
+	let held = timer.is_finished();
+	timer.abort();
+	held
 }
 
 pub struct SwitchProfileAction;
@@ -26,17 +65,45 @@ impl Action for SwitchProfileAction {
 	const UUID: &'static str = "com.amansprojects.starterpack.switchprofile";
 	type Settings = SwitchProfileSettings;
 
+	async fn key_down(
+		&self,
+		instance: &Instance,
+		settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		release(instance);
+		if settings.hold.is_none() || instance.is_in_multi_action {
+			return Ok(());
+		}
+
+		let event = switch_to(&settings.hold, instance, settings);
+		let timer = tokio::spawn(async move {
+			tokio::time::sleep(HOLD_DURATION).await;
+			if let Err(error) = send_arbitrary_json(event).await {
+				log::error!("Failed to switch profile: {error}");
+			}
+		});
+		PRESSED
+			.lock()
+			.unwrap()
+			.insert(instance.instance_id.clone(), timer);
+		Ok(())
+	}
+
 	async fn key_up(&self, instance: &Instance, settings: &Self::Settings) -> OpenActionResult<()> {
-		send_arbitrary_json(SwitchProfileEvent {
-			event: "switchProfile",
-			device: settings
-				.device
-				.as_deref()
-				.unwrap_or(&instance.device_id)
-				.to_owned(),
-			profile: settings.profile.as_deref().unwrap_or("Default").to_owned(),
-		})
-		.await
+		if release(instance) {
+			return Ok(());
+		}
+		send_arbitrary_json(switch_to(&settings.profile, instance, settings)).await
+	}
+
+	async fn will_disappear(
+		&self,
+		instance: &Instance,
+		_settings: &Self::Settings,
+	) -> OpenActionResult<()> {
+		// The key is not released on this profile if another one is opened while it is pressed.
+		release(instance);
+		Ok(())
 	}
 
 	async fn dial_up(
@@ -44,7 +111,7 @@ impl Action for SwitchProfileAction {
 		instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
-		self.key_up(instance, settings).await
+		send_arbitrary_json(switch_to(&settings.profile, instance, settings)).await
 	}
 
 	async fn dial_rotate(
@@ -59,39 +126,6 @@ impl Action for SwitchProfileAction {
 		} else {
 			&settings.clockwise
 		};
-		send_arbitrary_json(SwitchProfileEvent {
-			event: "switchProfile",
-			device: settings
-				.device
-				.as_deref()
-				.unwrap_or(&instance.device_id)
-				.to_owned(),
-			profile: profile.as_deref().unwrap_or("Default").to_owned(),
-		})
-		.await
+		send_arbitrary_json(switch_to(profile, instance, settings)).await
 	}
-
-	async fn property_inspector_did_appear(
-		&self,
-		instance: &Instance,
-		_settings: &Self::Settings,
-	) -> OpenActionResult<()> {
-		instance
-			.send_to_property_inspector(serde_json::json!({
-				"event": "updateDevices",
-				"devices": get_connected_devices().await.keys().collect::<Vec<_>>(),
-			}))
-			.await
-	}
-}
-
-pub(crate) async fn update_devices() -> OpenActionResult<()> {
-	let message = serde_json::json!({
-		"event": "updateDevices",
-		"devices": get_connected_devices().await.keys().collect::<Vec<_>>(),
-	});
-	for instance in visible_instances(SwitchProfileAction::UUID).await {
-		instance.send_to_property_inspector(message.clone()).await?;
-	}
-	Ok(())
 }

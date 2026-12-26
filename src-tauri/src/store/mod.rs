@@ -5,7 +5,7 @@ use crate::shared::is_flatpak;
 
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +54,10 @@ where
 
 	/// Create a new Store given an ID and storage directory
 	pub fn new(id: &str, config_dir: &Path, default: T) -> Result<Self, anyhow::Error> {
+		if !Path::new(id).components().all(|component| matches!(component, Component::Normal(_))) {
+			anyhow::bail!("invalid store ID");
+		}
+
 		let path = config_dir.join(format!("{}.json", id));
 		let temp_path = path.with_extension("json.temp");
 		let backup_path = path.with_extension("json.bak");
@@ -141,6 +145,11 @@ pub struct Settings {
 	pub separatewine: bool,
 	pub developer: bool,
 	pub disableelgato: bool,
+	/// Whether AI apps can see decks and prepare changes.
+	pub assistant: bool,
+	/// Whether an assistant can make small changes without asking.
+	pub assistant_small_changes: bool,
+	pub assistant_press_keys: bool,
 }
 
 impl Default for Settings {
@@ -160,6 +169,9 @@ impl Default for Settings {
 			separatewine: false,
 			developer: false,
 			disableelgato: false,
+			assistant: false,
+			assistant_small_changes: false,
+			assistant_press_keys: false,
 		}
 	}
 }

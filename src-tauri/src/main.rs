@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod application_watcher;
+mod assistant;
 mod device_sleep;
 mod elgato;
 mod encoder_layouts;
@@ -61,6 +62,15 @@ fn hide_window(app: &AppHandle) -> Result<(), tauri::Error> {
 
 #[tokio::main]
 async fn main() {
+	let mut arguments = std::env::args().skip(1);
+	if arguments.next().as_deref() == Some("--mcp") {
+		if let Err(error) = assistant::bridge::run(&arguments.next().unwrap_or_default()).await {
+			eprintln!("{error}");
+		}
+		// Reading from standard input would otherwise keep the process alive.
+		std::process::exit(0);
+	}
+
 	log_panics::init();
 	let _ = fix_path_env::fix();
 
@@ -86,12 +96,15 @@ async fn main() {
 			frontend::get_fonts,
 			frontend::instances::create_instance,
 			frontend::instances::move_instance,
+			frontend::instances::replace_instance,
 			frontend::instances::remove_instance,
 			frontend::instances::set_state,
+			frontend::instances::set_instance_settings,
 			frontend::instances::set_child_delay,
 			frontend::instances::update_image,
 			frontend::instances::trigger_virtual_press,
 			frontend::profiles::get_profiles,
+			frontend::profiles::get_profile,
 			frontend::profiles::get_selected_profile,
 			frontend::profiles::set_selected_profile,
 			frontend::profiles::delete_profile,
@@ -111,6 +124,15 @@ async fn main() {
 			frontend::settings::get_build_info,
 			frontend::settings::backup_config_directory,
 			frontend::settings::restore_config_directory,
+			assistant::commands::get_assistant,
+			assistant::commands::get_draft_changes,
+			assistant::commands::accept_draft,
+			assistant::commands::undo_draft,
+			assistant::commands::deny_draft,
+			assistant::commands::restore_draft,
+			assistant::commands::request_draft_changes,
+			assistant::commands::get_assistant_setup,
+			assistant::commands::connect_claude,
 		])
 		.setup(|app| {
 			APP_HANDLE.set(app.handle().clone()).unwrap();
@@ -238,6 +260,7 @@ If you have already donated, thank you so much for your support!"#,
 			application_watcher::init_application_watcher();
 			device_sleep::init_device_sleep();
 			power_events::init_power_events();
+			tokio::spawn(assistant::init());
 
 			let label = IconMenuItemBuilder::with_id("label", PRODUCT_NAME)
 				.icon(app.default_window_icon().unwrap().clone())
@@ -285,14 +308,18 @@ If you have already donated, thank you so much for your support!"#,
 			}
 
 			async fn update() -> Result<(), anyhow::Error> {
+				let repository = built_info::PKG_REPOSITORY.trim_start_matches("https://github.com/");
 				let res = reqwest::Client::new()
-					.get("https://api.github.com/repos/nekename/OpenDeck/releases/latest")
+					.get(format!("https://api.github.com/repos/{repository}/releases/latest"))
 					.header("Accept", "application/vnd.github+json")
 					.header("User-Agent", "OpenDeck")
 					.send()
-					.await?
-					.json::<serde_json::Value>()
 					.await?;
+				if res.status() == reqwest::StatusCode::NOT_FOUND {
+					// Nothing has been released yet.
+					return Ok(());
+				}
+				let res = res.json::<serde_json::Value>().await?;
 				let Some(tag_name) = res.get("tag_name").and_then(|v| v.as_str()) else {
 					return Err(anyhow::anyhow!("no tag name in latest release response"));
 				};

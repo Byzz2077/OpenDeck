@@ -48,7 +48,13 @@ pub struct SwitchProfileEvent {
 	profile: String,
 }
 
-pub async fn switch_profile(event: SwitchProfileEvent) -> Result<(), anyhow::Error> {
+pub async fn switch_profile(mut event: SwitchProfileEvent) -> Result<(), anyhow::Error> {
+	let selected = crate::store::profiles::DEVICE_STORES.write().await.get_selected_profile(&event.device);
+	if let Ok(selected) = selected
+		&& let Some(profile) = crate::assistant::drafts::resolve_link(&event.device, &selected, &event.profile)
+	{
+		event.profile = profile;
+	}
 	let app_handle = crate::APP_HANDLE.get().unwrap();
 	app_handle.get_webview_window("main").unwrap().emit("switch_profile", event)?;
 	Ok(())

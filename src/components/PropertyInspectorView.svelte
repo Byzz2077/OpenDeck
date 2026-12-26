@@ -5,7 +5,7 @@
 
 	import { t } from "$lib/i18n";
 	import { getWebserverUrl, getWebSocketPort } from "$lib/ports";
-	import { inspectedInstance } from "$lib/propertyInspector";
+	import { inspectedInstance, profileRevision } from "$lib/propertyInspector";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
@@ -188,7 +188,7 @@
 	}}
 />
 
-<div class="grow min-h-64 max-h-96 overflow-auto bg-neutral-800 border-t border-neutral-700" bind:this={iframeContainer}>
+<div class="grow min-h-0 overflow-auto bg-neutral-900" bind:this={iframeContainer}>
 	<button
 		bind:this={iframeClosePopup}
 		on:click={() => closePopup(iframePopupsOpen[iframePopupsOpen.length - 1])}
@@ -196,17 +196,24 @@
 	>
 		✕
 	</button>
-	{#each instances as instance (instance.context)}
-		{#if instance.action.property_inspector}
-			<iframe
-				title={$t("property_inspector.title")}
-				class="w-full h-full hidden"
-				class:block!={$inspectedInstance == instance.context}
-				src={getWebserverUrl(instance.action.property_inspector + "|opendeck_property_inspector")}
-				name={instance.context}
-				bind:this={iframes[instance.context]}
-				on:load={(event) => iframeOnLoad(event, instance)}
-			/>
-		{/if}
-	{/each}
+	{#if !instances.some((instance) => instance.context == $inspectedInstance && instance.action.property_inspector)}
+		<div class="flex justify-center items-center h-full px-6 text-center text-neutral-400">
+			{$inspectedInstance ? $t("key_panel.no_settings") : $t("key_panel.none.hint")}
+		</div>
+	{/if}
+	{#key $profileRevision}
+		{#each instances as instance (instance.context)}
+			{#if instance.action.property_inspector}
+				<iframe
+					title={$t("property_inspector.title")}
+					class="w-full h-full hidden"
+					class:block!={$inspectedInstance == instance.context}
+					src={getWebserverUrl(instance.action.property_inspector + "|opendeck_property_inspector")}
+					name={instance.context}
+					bind:this={iframes[instance.context]}
+					on:load={(event) => iframeOnLoad(event, instance)}
+				/>
+			{/if}
+		{/each}
+	{/key}
 </div>

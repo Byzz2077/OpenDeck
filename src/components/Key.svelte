@@ -11,6 +11,8 @@
 	import InstanceEditor from "./InstanceEditor.svelte";
 
 	import { t } from "$lib/i18n";
+	import { describeInstance, isSameSlot, keyPanelMode, LOOK_TARGET, parseContext } from "$lib/keyPanel";
+	import { portal } from "$lib/portal";
 	import { copiedItem, inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
 	import { CanvasLock, renderImage } from "$lib/rendererHelper";
 	import { settings } from "$lib/settings";
@@ -21,6 +23,8 @@
 
 	export let context: Context | null;
 	export let label: string = "";
+	/** Name of the slot in the key panel. */
+	export let place: string = "";
 	export let tabindex: number = 0;
 	export let role: string = "gridcell";
 
@@ -97,10 +101,13 @@
 		contextMenuEl?.querySelector("button")?.focus();
 	}
 
-	let showEditor = false;
+	$: inspected = active && context != null && $inspectedInstance != null && isSameSlot(parseContext($inspectedInstance).context, context);
+
 	function edit() {
 		$openContextMenu = null;
-		showEditor = true;
+		if (!slot) return;
+		$inspectedInstance = slot.context;
+		$keyPanelMode = "text";
 	}
 
 	function copy() {
@@ -121,8 +128,11 @@
 	async function clear() {
 		$openContextMenu = null;
 		if (!slot) return;
+		if ($inspectedParentAction) {
+			$inspectedParentAction = null;
+			await tick();
+		}
 		await invoke("remove_instance", { context: slot.context });
-		showEditor = false;
 		slot = null;
 		inslot = slot;
 		await tick();
@@ -153,6 +163,14 @@
 	// Canvas resolution defaults to a square `size`, but rectangular controllers (e.g. the Neo's infobar) can override this.
 	export let width: number = size;
 	export let height: number = size;
+
+	const BORDER = 3 * 2;
+	const OUTER_SIZE = 132;
+	const TOUCHPOINT_HEIGHT = 76;
+	// Touch points have no display, so they are shown as a labelled bar instead of a square key.
+	$: canvasStyle = isTouchPoint
+		? `width: ${size + BORDER}px; height: ${TOUCHPOINT_HEIGHT}px; margin: 0 ${-(size + BORDER - OUTER_SIZE) / 2}px;`
+		: `margin: ${-(size + BORDER - OUTER_SIZE) / 2}px;`;
 	$: (async () => {
 		const sl = structuredClone(slot);
 		if (!sl) {
@@ -188,6 +206,8 @@
 		await invoke("trigger_virtual_press", { context });
 	}
 
+	$: touchPointLabel = slot ? describeInstance(slot, context?.profile) : "";
+
 	$: accessibleLabel =
 		label + (slot ? ": " + slot.action.name + (state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "") : "");
 </script>
@@ -195,12 +215,11 @@
 <div class="relative" style={`transform: scale(${(112 /* desired inner size */ / size) * scale});`}>
 	<canvas
 		bind:this={canvas}
-		class="relative border-3 border-neutral-700 rounded-3xl outline-none outline-offset-2 outline-blue-500"
-		style={`margin: ${-((size + 3 * 2 /* border */ - 132) /* desired outer size */ / 2)}px;`}
-		class:outline-solid={active && ((slot && $inspectedInstance == slot.context) || (context && $inspectedInstance == context))}
+		class="relative bg-key border-3 border-key rounded-3xl outline-none outline-4 outline-offset-4 outline-(--accent)"
+		style={canvasStyle}
+		class:outline-solid={inspected}
 		class:rounded-full!={context?.controller == "Encoder"}
 		class:rounded-lg!={context?.controller == "Infobar"}
-		class:bg-black={slot != null}
 		{width}
 		{height}
 		draggable={slot != null}
@@ -228,14 +247,24 @@
 		on:focus={onfocus}
 		on:contextmenu={contextMenu}
 	/>
-	{#if isTouchPoint && !slot}
-		<div class="absolute left-1/4 top-1/2 w-1/2 border-t-4 border-neutral-700 pointer-events-none"></div>
+	{#if isTouchPoint}
+		<div
+			class="absolute left-[-9px] top-0 flex justify-center items-center w-[150px] h-full px-2 text-center text-lg leading-tight font-semibold text-neutral-200 bg-deck-touch rounded-3xl pointer-events-none"
+			aria-hidden="true"
+		>
+			{#if slot}
+				<span class="line-clamp-2">{touchPointLabel}</span>
+			{:else}
+				<span class="w-1/3 border-t-4 border-neutral-500"></span>
+			{/if}
+		</div>
 	{/if}
 </div>
 
 {#if $openContextMenu && $openContextMenu?.context == context}
 	<div
 		bind:this={contextMenuEl}
+		use:portal={"body"}
 		class="absolute w-32 font-semibold text-sm text-neutral-300 bg-neutral-700 border border-neutral-600 rounded-lg divide-y divide-neutral-600! z-10"
 		style={`left: ${$openContextMenu.x}px; top: ${$openContextMenu.y}px;`}
 	>
@@ -261,6 +290,10 @@
 	</div>
 {/if}
 
-{#if slot && showEditor}
-	<InstanceEditor bind:instance={slot} bind:showEditor />
+{#if slot && inspected}
+	<div use:portal={`#${LOOK_TARGET}`} class="flex flex-col grow min-h-0">
+		{#key slot.action.uuid}
+			<InstanceEditor bind:instance={slot} {place} on:remove={clear} />
+		{/key}
+	</div>
 {/if}

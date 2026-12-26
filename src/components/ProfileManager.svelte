@@ -8,9 +8,12 @@
 	import Pencil from "phosphor-svelte/lib/Pencil";
 	import Trash from "phosphor-svelte/lib/Trash";
 	import Popup from "./Popup.svelte";
+	import ProfilePreview from "./ProfilePreview.svelte";
 
 	import { t } from "$lib/i18n";
-	import { inspectedInstance } from "$lib/propertyInspector";
+	import { groupProfiles, isHiddenProfile, type ProfileSection } from "$lib/profileNames";
+	import { loadPreviews, profilePreviews, updatePreview } from "$lib/profilePreviews";
+	import { inspectedInstance, inspectedParentAction, profileRevision } from "$lib/propertyInspector";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { listen } from "@tauri-apps/api/event";
@@ -44,16 +47,22 @@
 			return;
 		}
 		const seq = ++switchSeq;
+		const previous = profile?.id;
 		await invoke("set_selected_profile", { device: device.id, id });
 		const selected: Profile = await invoke("get_selected_profile", { device: device.id });
 		if (seq != switchSeq) return;
+		// The open multi or toggle action belongs to the previous profile.
+		if (previous != id) $inspectedParentAction = null;
 		profile = selected;
+		if (previous && previous != id) loadPreviews(device.id, [previous]);
 
-		let folder = id.includes("/") ? id.split("/")[0] : "";
-		if (folders[folder]) {
-			if (!folders[folder].includes(id)) folders[folder].push(id);
-		} else folders[folder] = [id];
-		folders = folders;
+		if (!isHiddenProfile(id)) {
+			let folder = id.includes("/") ? id.split("/")[0] : "";
+			if (folders[folder]) {
+				if (!folders[folder].includes(id)) folders[folder].push(id);
+			} else folders[folder] = [id];
+			folders = folders;
+		}
 
 		$inspectedInstance = null;
 	}
@@ -62,6 +71,13 @@
 		try {
 			profile = await invoke("get_selected_profile", { device: device.id });
 		} catch {}
+	});
+
+	listen("profiles_changed", async () => {
+		$inspectedInstance = $inspectedParentAction = null;
+		previewedIds = "";
+		await getProfiles(device);
+		$profileRevision++;
 	});
 
 	async function deleteProfile(id: string) {
@@ -147,10 +163,7 @@
 
 	let oldValue: string;
 	$: {
-		if (value == "opendeck_edit_profiles") {
-			if (oldValue) showPopup = true;
-			value = oldValue;
-		} else if (value && value != oldValue && (!profile || profile.id != value)) {
+		if (value && value != oldValue && (!profile || profile.id != value)) {
 			setProfile(value);
 			oldValue = value;
 		}
@@ -188,48 +201,68 @@
 		}
 	}
 
-	let measure: HTMLSpanElement;
-	let selectWidth = 0;
-	$: if (value && measure) {
-		measure.textContent = value.includes("/") ? value.split("/")[1] : value;
-		selectWidth = measure.offsetWidth + 18;
+	export let sections: ProfileSection[] = [];
+	$: sections = groupProfiles(Object.values(folders).flat());
+
+	// Folders are reassigned on every profile switch, so only reload everything if the list of profiles has changed.
+	let previewedIds = "";
+	$: {
+		const ids = Object.values(folders).flat();
+		if (ids.join("\n") != previewedIds) {
+			previewedIds = ids.join("\n");
+			loadPreviews(device.id, ids);
+		}
+	}
+	$: if (profile) updatePreview(device.id, profile);
+
+	/** Opens a profile and waits until it has been loaded, unlike `setProfile`, which may return early. */
+	export async function openProfile(id: string) {
+		if (profile?.id == id) return;
+		oldValue = value = id;
+		await setProfile(id);
 	}
 </script>
 
-<div class="select-profile-wrapper">
-	<span bind:this={measure} class="invisible fixed whitespace-pre pointer-events-none" aria-hidden="true"></span>
-	<select bind:value style:width="{selectWidth}px" aria-label={$t("profile_manager.label")}>
-		{#each Object.entries(folders).sort() as [id, profiles]}
-			{#if id && profiles.length}
-				<optgroup label={id}>
-					{#each profiles.sort() as profile}
-						<option value={profile}>{profile.split("/")[1]}</option>
-					{/each}
-				</optgroup>
-			{:else}
-				{#each profiles.sort() as profile}
-					<option value={profile}>{profile}</option>
-				{/each}
-			{/if}
-		{/each}
-		<option value="opendeck_edit_profiles">{$t("profile_manager.edit")}</option>
-	</select>
-</div>
-
-<svelte:window
-	on:keydown={(event) => {
-		if (event.key == "Escape") {
-			if (showApplicationManager) showApplicationManager = false;
-			else if (renamingProfile) renamingProfile = null;
-			else showPopup = false;
-		}
+<nav
+	class="flex flex-row shrink-0 items-center gap-2 px-5 pt-2 pb-4 overflow-x-auto"
+	aria-label={$t("profile_manager.label")}
+	on:wheel={(event) => {
+		if (!event.deltaX) event.currentTarget.scrollLeft += event.deltaY;
 	}}
-/>
+>
+	{#each sections as { folder, groups } (folder)}
+		{#if folder}
+			<h2 class="shrink-0 pl-2 text-sm font-medium text-neutral-300">{folder}</h2>
+		{/if}
+		{#each groups as { name, pages } (pages[0].id)}
+			{@const active = pages.some(({ id }) => id == value)}
+			{@const shown = active ? value : pages[0].id}
+			<button
+				class="flex flex-row flex-1 shrink-0 items-center gap-3 min-w-fit max-w-64 p-2 pr-3 text-left font-semibold rounded-2xl transition-transform hover:-translate-y-0.5 active:scale-95 {active
+					? 'bg-(--accent) text-neutral-800'
+					: 'bg-black/35 text-neutral-200'}"
+				on:click={() => {
+					if (!active) value = pages[0].id;
+				}}
+				title={shown}
+				aria-current={active}
+			>
+				<ProfilePreview {device} profile={$profilePreviews[device.id]?.[shown]} />
+				<span class="whitespace-nowrap">{name}</span>
+			</button>
+		{/each}
+	{/each}
+	<button
+		class="flex shrink-0 justify-center items-center w-12 h-12 text-neutral-200 bg-black/35 hover:bg-black/50 transition-colors rounded-2xl"
+		on:click={() => (showPopup = true)}
+		title={$t("profile_manager.edit")}
+		aria-label={$t("profile_manager.edit")}
+	>
+		<Pencil size="20" />
+	</button>
+</nav>
 
-<Popup show={showPopup} label="{device.name} {$t('profile_manager.profiles')}">
-	<button class="mr-1 float-right text-xl text-neutral-300" on:click={() => (showPopup = false)} aria-label={$t("settings.close")}>✕</button>
-	<h2 class="text-xl font-semibold text-neutral-300">{device.name}</h2>
-
+<Popup show={showPopup} title="{device.name} {$t('profile_manager.profiles')}" width="36rem" on:close={() => (showPopup = false)}>
 	<div class="flex flex-row mt-2 mb-1">
 		<input
 			bind:this={nameInput}
@@ -261,7 +294,7 @@
 		</button>
 	</div>
 
-	<div class="divide-y divide-neutral-500!">
+	<div class="divide-y divide-neutral-700!">
 		{#each Object.entries(folders).sort() as [id, profiles]}
 			{#if id && profiles.length}
 				<h4 class="py-2 font-bold text-lg text-neutral-300">{id}</h4>
@@ -285,6 +318,10 @@
 							class="grow px-2 py-1 text-neutral-300 invalid:text-red-400 bg-neutral-700 rounded"
 							placeholder='Profile name or "folder/name"'
 							on:keydown={(e) => {
+								if (e.key === "Escape") {
+									e.preventDefault();
+									renamingProfile = null;
+								}
 								if (e.key === "Enter") saveRenamedProfile(profile);
 							}}
 						/>
@@ -311,16 +348,14 @@
 	</div>
 </Popup>
 
-<Popup show={showApplicationManager} label={$t("profile_manager.application_profiles")}>
-	<svelte:fragment slot="header">
-		<button class="mr-1 float-right text-xl text-neutral-300" on:click={() => (showApplicationManager = false)} aria-label={$t("settings.close")}>✕</button>
-		<h2 class="text-xl font-semibold text-neutral-300">{device.name}</h2>
-		<span class="text-sm text-neutral-400">{$t("profile_manager.application_profiles.hint.1")}</span>
-		<span class="text-sm text-neutral-400">{$t("profile_manager.application_profiles.hint.2")}</span>
-	</svelte:fragment>
+<Popup show={showApplicationManager} title={$t("profile_manager.application_profiles")} width="40rem" on:close={() => (showApplicationManager = false)}>
+	<p class="mb-4 text-sm text-neutral-400">
+		{$t("profile_manager.application_profiles.hint.1")}
+		{$t("profile_manager.application_profiles.hint.2")}
+	</p>
 
-	<table class="w-full text-neutral-300 divide-y divide-neutral-500!">
-		{#each Object.entries(applicationProfiles).sort( (a, b) => (a[0] == "opendeck_default" ? -1 : b[0] == "opendeck_default" ? 1 : a[0].localeCompare(b[0])), ) as [appName, devices]}
+	<table class="w-full text-neutral-300 divide-y divide-neutral-700!">
+		{#each Object.entries(applicationProfiles).sort( (a, b) => (a[0] == "opendeck_default" ? -1 : b[0] == "opendeck_default" ? 1 : a[0].localeCompare(b[0])) ) as [appName, devices]}
 			{#if devices[device.id]}
 				<tr class="h-12">
 					<td>{appName == "opendeck_default" ? $t("profile_manager.default_profile") : appName}:</td>

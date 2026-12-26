@@ -1,0 +1,158 @@
+/*
+ * Gives sdpi-components, the web components that many Stream Deck plugins are built with, the look of the app.
+ *
+ * The components are drawn inside shadow roots, which the rules in property_inspector.css cannot reach. The same style sheet
+ * is therefore added to each shadow root by property_inspector.js, which also only does so for pages with a dark background.
+ */
+
+:host {
+	--input-bg-color: var(--opendeck-control);
+	--input-font-color: var(--opendeck-text);
+	--window-bg-color: var(--opendeck-control);
+	--font-color: var(--opendeck-muted);
+	--font-family: "Geist", system-ui, sans-serif;
+	--font-size: 15px;
+}
+
+/* A label above each control instead of a narrow column next to it */
+
+.container.grid {
+	grid-template-columns: minmax(0, 1fr);
+	gap: 7px;
+	margin-bottom: 16px;
+}
+
+.container.grid > .label {
+	justify-self: start;
+	min-height: 0;
+	padding: 0;
+	font-size: 14px;
+	font-weight: 500;
+	text-align: left;
+}
+
+.container.grid > .label:not(:has(label:not(:empty))) {
+	display: none;
+}
+
+/* Form controls */
+
+:is(select, textarea, button, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 100%;
+	min-height: 42px;
+	padding: 8px 14px;
+	border: 0;
+	border-radius: 13px;
+	background-color: var(--opendeck-control);
+	color: var(--opendeck-text);
+	font: 500 15px/1.4 "Geist", system-ui, sans-serif;
+}
+
+select {
+	appearance: none;
+	padding-right: 38px;
+	background-image: var(--opendeck-caret);
+	background-repeat: no-repeat;
+	background-position: right 13px center;
+	background-size: 16px;
+}
+
+button:not(:disabled):hover,
+select:not(:disabled):hover {
+	background-color: var(--opendeck-control-hover);
+}
+
+:is(select, textarea, input, button):focus-visible {
+	outline: 2px solid var(--opendeck-accent);
+	outline-offset: 1px;
+	box-shadow: none;
+}
+
+/* The path next to the button of a file field */
+.flex.container {
+	margin: 0;
+}
+
+.flex.container > label {
+	box-sizing: border-box;
+	min-width: 0;
+	min-height: 42px;
+	padding: 10px 14px;
+	border-radius: 13px;
+	line-height: 22px;
+}
+
+input[type="range"] {
+	accent-color: var(--opendeck-accent);
+	width: 100%;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+	height: 6px;
+	border: 0;
+	background: var(--opendeck-control-hover);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+	top: -6px;
+	width: 18px;
+	height: 18px;
+	background-color: var(--opendeck-accent);
+}
+
+/* Choices become buttons, and checkboxes become switches */
+
+.gridded-container {
+	gap: 7px;
+}
+
+.gridded-container > .gridded-item {
+	flex: 0 0 auto;
+	margin: 0;
+}
+
+.checkable-container {
+	padding: 0;
+	color: var(--opendeck-text);
+	cursor: pointer;
+}
+
+.checkable-container > input[type="radio"] ~ .checkable-symbol {
+	display: none;
+}
+
+.checkable-container > input[type="radio"] ~ .checkable-text {
+	margin: 0;
+	padding: 9px 15px;
+	border-radius: 13px;
+	background: var(--opendeck-control);
+	font-weight: 500;
+	line-height: 22px;
+}
+
+.checkable-container > input[type="radio"]:checked ~ .checkable-text {
+	background: var(--opendeck-text);
+	color: var(--opendeck-surface);
+}
+
+.checkable-container > input[type="checkbox"] ~ .checkable-symbol,
+.checkable-container > input[type="checkbox"]:checked ~ .checkable-symbol {
+	flex: none;
+	align-self: center;
+	box-sizing: border-box;
+	width: 46px;
+	height: 28px;
+	border: 0;
+	border-radius: 14px;
+	background: var(--opendeck-switch-off);
+}
+
+.checkable-container > input[type="checkbox"]:checked ~ .checkable-symbol {
+	background: var(--opendeck-switch-on);
+}
+
+.checkable-container > input[type="checkbox"] ~ .checkable-text {
+	margin-left: 10px;
+}

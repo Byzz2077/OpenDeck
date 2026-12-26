@@ -1,22 +1,16 @@
 <script lang="ts">
-	import ArrowClockwise from "phosphor-svelte/lib/ArrowClockwise";
-	import ArrowSquareOut from "phosphor-svelte/lib/ArrowSquareOut";
-	import CloudArrowDown from "phosphor-svelte/lib/CloudArrowDown";
 	import FileArrowUp from "phosphor-svelte/lib/FileArrowUp";
-	import Gear from "phosphor-svelte/lib/Gear";
 	import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
-	import Robot from "phosphor-svelte/lib/Robot";
-	import Trash from "phosphor-svelte/lib/Trash";
-	import WarningCircle from "phosphor-svelte/lib/WarningCircle";
 	import ListedPlugin from "./ListedPlugin.svelte";
 	import PluginDetails from "./PluginDetails.svelte";
 	import Popup from "./Popup.svelte";
-	import Tooltip from "./Tooltip.svelte";
 
 	import { t } from "$lib/i18n";
+	import { installedReleases, installedTag, rememberRelease } from "$lib/installedReleases";
 	import { getWebserverUrl } from "$lib/ports";
-	import { localisations, settings } from "$lib/settings";
+	import { localisations } from "$lib/settings";
 	import { actionList, deviceSelector, PRODUCT_NAME } from "$lib/singletons";
+	import { discoverQuery, view } from "$lib/view";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { onOpenUrl } from "@tauri-apps/plugin-deep-link";
@@ -25,12 +19,12 @@
 	// @ts-expect-error
 	const fetch = window.fetchNative ?? window.fetch;
 
-	let showPopup: boolean;
+	$: visible = $view == "discover";
 	setInterval(async () => {
-		if (showPopup) installed = await invoke("list_plugins");
+		if (visible) installed = await invoke("list_plugins");
 	}, 1e3);
 
-	async function installPlugin(name: string, url: string | null, file: string | null, fallback_id: string | null) {
+	async function installPlugin(name: string, url: string | null, file: string | null, fallback_id: string | null): Promise<boolean> {
 		if (
 			!file &&
 			!(await ask($t("plugin_manager.install.prompt"), {
@@ -39,7 +33,7 @@
 				cancelLabel: $t("dialog.no"),
 			}))
 		)
-			return;
+			return false;
 		try {
 			await invoke("install_plugin", { url, file, fallback_id });
 			message($t("plugin_manager.install.success", { name }), {
@@ -48,8 +42,10 @@
 			});
 			$actionList?.reload();
 			installed = await invoke("list_plugins");
+			return true;
 		} catch (error: any) {
 			message(error, { title: $t("plugin_manager.install.error", { name }), buttons: { ok: $t("dialog.ok") } });
+			return false;
 		}
 	}
 
@@ -74,11 +70,11 @@
 		return assets[choice];
 	}
 
-	let openDetailsView: string | null = null;
 	type GitHubPlugin = {
 		name: string;
 		author: string;
 		repository: string;
+		description?: string;
 		download_url: string | undefined;
 		flags?: {
 			ai_assisted?: boolean;
@@ -121,7 +117,11 @@
 			}
 		}
 
-		await installPlugin(plugin.name, selected.browser_download_url, null, id);
+		if (!(await installPlugin(plugin.name, selected.browser_download_url, null, id))) return;
+		const current = installed.find((v) => shortId(v.id) == id);
+		if (!current) return;
+		rememberRelease(current.id, release.tag_name, current.version);
+		availableUpdates = { ...availableUpdates, [current.id]: false };
 	}
 
 	async function installPluginElgato(plugin: any) {
@@ -172,6 +172,7 @@
 			const release = await res.json();
 
 			const normalizeVersion = (v: string) => v.replace(/^v/, "").replace(/^(\d+\.\d+\.\d+)\.\d+$/, "$1");
+			if (installedTag($installedReleases, plugin) == release.tag_name) return false;
 			if (normalizeVersion(release.tag_name) != normalizeVersion(plugin.version)) {
 				return release.tag_name.replace(/^v/, "");
 			} else {
@@ -189,12 +190,23 @@
 	let plugins: { [id: string]: GitHubPlugin };
 	(async () => (plugins = await (await fetch("https://openactionapi.github.io/plugins/catalogue.json")).json()))();
 
-	let showArchive: boolean = false;
-	let archivePlugins: any[] | null = null;
+	type ArchivePlugin = { id: string; name: string; author: string };
+	let archivePlugins: ArchivePlugin[] | null = null;
+	let archiveRequested = false;
+	async function loadArchive() {
+		if (archiveRequested) return;
+		archiveRequested = true;
+		try {
+			archivePlugins = await (await fetch("https://plugins.amankhanna.me/catalogue.json")).json();
+		} catch (error) {
+			console.error("Failed to load plugin archive:", error);
+			archiveRequested = false;
+		}
+	}
 
 	let availableUpdates: { [id: string]: string | false } = {};
 	let checkedPlugins = new Set<string>();
-	$: if (showPopup) {
+	$: if (visible && plugins) {
 		for (const plugin of installed) {
 			if (!checkedPlugins.has(plugin.id)) {
 				checkedPlugins.add(plugin.id);
@@ -214,6 +226,10 @@
 	}
 
 	let query: string = "";
+	$: if ($discoverQuery) {
+		query = $discoverQuery;
+		$discoverQuery = "";
+	}
 
 	onOpenUrl((urls: string[]) => {
 		if (!urls[0].includes("installPlugin/")) return;
@@ -221,241 +237,197 @@
 		if (!plugins[id]) return;
 		installPluginGitHub(id, plugins[id]);
 	});
+
+	const TACTO_ID = "us.rivul.tacto";
+	const TACTO: GitHubPlugin = {
+		name: "Tacto Connect",
+		author: "Rivulus",
+		repository: "https://github.com/RivulusLive/tacto-desktop",
+		download_url: undefined,
+	};
+
+	type Entry = {
+		id: string;
+		name: string;
+		author: string;
+		icon: string;
+		details?: GitHubPlugin;
+		archive?: ArchivePlugin;
+		installed?: any;
+		version?: string;
+	};
+
+	const shortId = (id: string) => (id.endsWith(".sdPlugin") ? id.slice(0, -9) : id);
+
+	$: installedEntries = installed
+		.map((plugin): Entry => {
+			const id = shortId(plugin.id);
+			const details = plugins?.[id];
+			return {
+				id,
+				name: $localisations?.[plugin.id]?.Name ?? plugin.name,
+				author: details?.author ?? plugin.author ?? "",
+				icon: getWebserverUrl(plugin.icon),
+				details,
+				installed: plugin,
+				version: installedTag($installedReleases, plugin)?.replace(/^v/, "") ?? plugin.version,
+			};
+		})
+		.sort((a, b) => Number(b.installed.builtin) - Number(a.installed.builtin) || a.name.localeCompare(b.name));
+	$: installedById = Object.fromEntries(installedEntries.map((entry) => [entry.id, entry]));
+
+	$: openSourceEntries = Object.entries({ ...plugins, ...(plugins ? { [TACTO_ID]: TACTO } : {}) }).map(([id, details]): Entry => ({
+		id,
+		name: details.name,
+		author: details.author,
+		icon: id == TACTO_ID ? "https://tacto.live/icon-192.png" : `https://openactionapi.github.io/plugins/icons/${id}.png`,
+		details,
+		installed: installedById[id]?.installed,
+	}));
+	// Plugins that are also in the open-source list are only shown there, as that version is newer.
+	$: archiveEntries = (archivePlugins ?? [])
+		.filter(({ id }) => !plugins?.[shortId(id)])
+		.map((archive): Entry => ({
+			id: shortId(archive.id),
+			name: archive.name,
+			author: archive.author,
+			icon: `https://plugins.amankhanna.me/icons/${archive.id}.png`,
+			archive,
+			installed: installedById[shortId(archive.id)]?.installed,
+		}));
+
+	type Filter = "all" | "installed" | "open_source" | "archive";
+	let filter: Filter = "all";
+	$: filters = [
+		{ id: "all", label: $t("plugin_manager.filter.all") },
+		{ id: "installed", label: $t("plugin_manager.filter.installed") },
+		{ id: "open_source", label: $t("plugin_manager.filter.open_source") },
+		{ id: "archive", label: $t("plugin_manager.filter.archive") },
+	] satisfies { id: Filter; label: string }[];
+
+	$: searching = query.trim() != "";
+	// The archive is large, so it is only loaded once it is needed.
+	$: if (visible && (filter == "archive" || query.trim().length > 1)) loadArchive();
+
+	function matching(entries: Entry[], query: string): Entry[] {
+		const terms = query.toLowerCase().trim().split(/\s+/);
+		return entries.filter(({ name, author, details }) => terms.every((term) => `${name} ${author} ${details?.description ?? ""}`.toLowerCase().includes(term)));
+	}
+
+	$: sections = [
+		{ id: "installed", title: $t("plugin_manager.installed"), entries: matching(installedEntries, query), loading: false },
+		{ id: "open_source", title: $t("plugin_manager.open_source"), entries: matching(openSourceEntries, query), loading: !plugins },
+		{ id: "archive", title: $t("plugin_manager.elgato"), entries: matching(archiveEntries, query), loading: archiveRequested && !archivePlugins },
+	].filter(({ id, entries, loading }) => (filter == "all" ? id != "archive" || searching : id == filter) && (entries.length || loading));
+
+	let openId: string | null = null;
+	let openArchive = false;
+	$: openEntry = openId ? ((openArchive ? archiveEntries : [...openSourceEntries, ...installedEntries]).find(({ id }) => id == openId) ?? null) : null;
+
+	function install({ id, details, archive }: Entry) {
+		if (details) installPluginGitHub(id, details);
+		else if (archive) installPluginElgato(archive);
+	}
 </script>
 
-<button
-	class="px-3 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-	on:click={() => (showPopup = true)}
->
-	{$t("plugin_manager.button")}
-</button>
-
-<svelte:window
-	on:keydown={(event) => {
-		if (event.key == "Escape") {
-			if (choices) cancelChoice();
-			else if (openDetailsView) openDetailsView = null;
-			else showPopup = false;
-		}
-	}}
-/>
-
-<Popup show={showPopup} label={$t("plugin_manager.title")}>
-	<svelte:fragment slot="header">
-		<button class="mr-2 my-1 float-right text-xl text-neutral-300" on:click={() => (showPopup = false)} aria-label={$t("settings.close")}>✕</button>
-		<h2 class="m-2 font-semibold text-xl text-neutral-300">{$t("plugin_manager.title")}</h2>
-	</svelte:fragment>
-
-	<h2 class="mx-2 mt-4 mb-2 text-lg text-neutral-400">{$t("plugin_manager.installed")}</h2>
-	<div class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-		<!-- prettier-ignore -->
-		{#each installed.sort((a, b) =>
-			(a.builtin && !b.builtin) ? -1 :
-			(b.builtin && !a.builtin) ? 1 :
-			(a.has_settings_interface && !b.has_settings_interface) ? -1 :
-			(b.has_settings_interface && !a.has_settings_interface) ? 1 :
-			a.id.localeCompare(b.id)
-		) as plugin}
-			<ListedPlugin
-				icon={getWebserverUrl(plugin.icon)}
-				name={($localisations && $localisations[plugin.id] && $localisations[plugin.id].Name) ? $localisations[plugin.id].Name : plugin.name}
-				subtitle={plugin.version}
-				disconnected={!plugin.registered}
-				action={() => {
-					if ($settings?.developer) invoke("reload_plugin", { id: plugin.id });
-					else removePlugin(plugin);
-				}}
-				actionLabel={$settings?.developer ? $t("plugin_manager.reload") : $t("plugin_manager.remove")}}
-				secondaryAction={!plugin.registered ? () => invoke("open_log_directory") : plugin.has_settings_interface ? () => invoke("show_settings_interface", { plugin: plugin.id }) : undefined}
-				secondaryActionLabel={!plugin.registered ? $t("plugin_manager.view_logs") : $t("plugin_manager.plugin_settings")}}
-			>
-				<svelte:fragment slot="subtitle">
-					{plugin.version}
-					{#if availableUpdates[plugin.id]}
-						(<span class="text-yellow-400">
-							{$t("plugin_manager.available")}
-							<button
-								class="font-semibold underline"
-								on:click={() => openDetailsView = plugin.id.endsWith(".sdPlugin") ? plugin.id.slice(0, -9) : plugin.id}
-							>
-								{availableUpdates[plugin.id]}
-							</button></span>)
-					{/if}
-				</svelte:fragment>
-
-				<svelte:fragment slot="secondary">
-					{#if !plugin.registered}
-						<WarningCircle size="24" class="text-yellow-500" />
-					{:else if plugin.has_settings_interface}
-						<Gear size="24" class="text-green-600" />
-					{/if}
-				</svelte:fragment>
-
-				{#if $settings?.developer}
-					<ArrowClockwise size="24" class="mt-2 text-neutral-400" />
-				{:else if !plugin.builtin}
-					<Trash size="24" class="mt-2 text-neutral-400" />
-				{/if}
-			</ListedPlugin>
-		{/each}
-	</div>
-
-	<div class="flex flex-row justify-between items-center mx-2 mt-6 mb-2">
-		<h2 class="text-lg text-neutral-400">{$t("plugin_manager.store")}</h2>
+<section class="flex flex-col grow min-h-0" class:hidden={!visible} aria-label={$t("view.discover")}>
+	<div class="flex flex-row flex-wrap shrink-0 items-center gap-3 px-6 pt-5 pb-4">
+		<h1 class="mr-2 font-bold text-4xl tracking-tight text-neutral-200">{$t("view.discover")}</h1>
+		<div
+			class="flex flex-row grow items-center gap-2.5 min-w-56 h-12 px-4 bg-neutral-900 rounded-2xl focus-within:outline-solid focus-within:outline-2 focus-within:outline-(--accent)"
+		>
+			<MagnifyingGlass size="18" class="shrink-0 text-neutral-300" />
+			<input
+				bind:value={query}
+				class="w-full h-full text-neutral-200"
+				placeholder={$t("plugin_manager.search")}
+				aria-label={$t("plugin_manager.search")}
+				type="search"
+				spellcheck="false"
+			/>
+		</div>
 		<button
-			class="flex flex-row items-center mt-2 px-1 py-0.5 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
+			class="flex flex-row items-center gap-2 h-12 px-4 font-medium text-neutral-200 bg-neutral-900 hover:bg-neutral-700 transition-colors rounded-2xl"
 			on:click={installPluginFile}
 		>
-			<FileArrowUp />
-			<span class="ml-1">{$t("plugin_manager.install_from_file")}</span>
+			<FileArrowUp size="20" />
+			{$t("plugin_manager.install_from_file")}
 		</button>
-	</div>
-
-	<div class="flex flex-row items-center mx-2 my-4 p-3 space-x-2 bg-yellow-900/20 border-l-4 border-yellow-500 rounded">
-		<WarningCircle size="20" class="mt-0.5 text-yellow-500" />
-		<div class="text-sm text-yellow-200">
-			{$t("plugin_manager.warning", { PRODUCT_NAME })}
-		</div>
-	</div>
-
-	<div class="flex flex-row items-center m-2 bg-neutral-700 border border-neutral-600 rounded-lg">
-		<MagnifyingGlass size="14" class="ml-3 mr-0.5 text-neutral-300" />
-		<input
-			bind:value={query}
-			class="w-full p-2 text-neutral-300"
-			placeholder={$t("plugin_manager.search")}
-			aria-label={$t("plugin_manager.search")}
-			type="search"
-			spellcheck="false"
-		/>
-	</div>
-
-	{#if !plugins}
-		<h2 class="mx-2 mt-6 mb-2 text-md text-neutral-400">{$t("plugin_manager.loading.open_source")}</h2>
-	{:else}
-		<div class="flex flex-row items-center ml-2 mt-6 mb-2 space-x-2">
-			<h2 class="font-semibold text-md text-neutral-400">{$t("plugin_manager.open_source")}</h2>
-			<Tooltip>{$t("plugin_manager.open_source.tooltip")}</Tooltip>
-		</div>
-		<div class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-			{#each Object.entries(plugins) as [id, plugin]}
-				<ListedPlugin
-					icon="https://openactionapi.github.io/plugins/icons/{id}.png"
-					name={plugin.name}
-					subtitle={plugin.author}
-					hidden={!plugin.name.toLowerCase().includes(query.toLowerCase())}
-					action={() => (openDetailsView = id)}
-					actionLabel={$t("plugin_manager.view_details")}
+		<div class="flex flex-row flex-wrap gap-2 w-full" role="group">
+			{#each filters as { id, label }}
+				<button
+					class="h-10 px-4 font-medium rounded-full transition-colors {filter == id
+						? 'bg-neutral-200 text-neutral-800'
+						: 'bg-neutral-900 hover:bg-neutral-700 text-neutral-200'}"
+					on:click={() => (filter = id)}
+					aria-pressed={filter == id}
 				>
-					<svelte:fragment slot="subtitle">
-						<span>
-							{plugin.author}
-							{#if plugin.flags?.ai_assisted}
-								<Robot size="1em" class="inline align-text-bottom text-yellow-500" />
-							{/if}
-						</span>
-					</svelte:fragment>
-
-					<ArrowSquareOut size="24" class="text-neutral-400" />
-				</ListedPlugin>
+					{label}
+				</button>
 			{/each}
 		</div>
-	{/if}
-
-	<div class="flex flex-row items-center mt-6 mb-2">
-		<h2 class="mx-2 font-semibold text-md text-neutral-400">{$t("plugin_manager.elgato")}</h2>
-		<Tooltip>{$t("plugin_manager.elgato.tooltip")}</Tooltip>
 	</div>
-	{#if !showArchive}
-		<button
-			class="ml-2 mt-2 mb-2 px-2 py-1 text-sm text-neutral-300 bg-neutral-700 hover:bg-neutral-600 transition-colors border border-neutral-600 rounded-lg"
-			on:click={async () => {
-				showArchive = true;
-				archivePlugins = await (await fetch("https://plugins.amankhanna.me/catalogue.json")).json();
-			}}
-		>
-			{$t("plugin_manager.elgato.load")}
-		</button>
-	{:else if !archivePlugins}
-		<h2 class="mx-2 mt-4 mb-2 text-md text-neutral-400">{$t("plugin_manager.loading.elgato")}</h2>
-	{:else}
-		<div class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-			{#each archivePlugins as plugin}
-				<ListedPlugin
-					icon="https://plugins.amankhanna.me/icons/{plugin.id}.png"
-					name={plugin.name}
-					subtitle={plugin.author}
-					hidden={!plugin.name.toLowerCase().includes(query.toLowerCase())}
-					action={() => installPluginElgato(plugin)}
-					actionLabel={$t("plugin_details.install")}
-				>
-					<CloudArrowDown size="24" class="text-neutral-400" />
-				</ListedPlugin>
-			{/each}
-		</div>
-	{/if}
 
-	{#if "Tacto Connect".toLowerCase().includes(query.toLowerCase())}
-		<div class="flex flex-row items-center mt-6 mb-2">
-			<h2 class="mx-2 font-semibold text-md text-neutral-400">Tacto</h2>
-			<Tooltip>{$t("plugin_manager.tacto.tooltip")}</Tooltip>
-		</div>
-		<div class="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-			<ListedPlugin
-				icon="https://tacto.live/icon-192.png"
-				name="Tacto Connect"
-				subtitle="Rivulus"
-				action={() => {
-					installPluginGitHub("us.rivul.tacto", {
-						name: "Tacto Connect",
-						author: "Rivulus",
-						repository: "https://github.com/RivulusLive/tacto-desktop",
-						download_url: undefined,
-					});
-				}}
-				actionLabel={$t("plugin_details.install")}
-				secondaryAction={() => window.open("https://tacto.live/?utm_source=opendeck&utm_medium=app&utm_campaign=opendeck&utm_content=plugin_manager")}
-				secondaryActionLabel={$t("plugin_manager.visit_website")}
-			>
-				<svelte:fragment slot="secondary">
-					<ArrowSquareOut size="24" class="text-neutral-400" />
-				</svelte:fragment>
-
-				<CloudArrowDown size="24" class="mt-2 text-neutral-400" />
-			</ListedPlugin>
-		</div>
-	{/if}
-</Popup>
-
-{#if openDetailsView}
-	<PluginDetails
-		id={openDetailsView}
-		details={plugins[openDetailsView]}
-		install={() => {
-			// @ts-expect-error
-			installPluginGitHub(openDetailsView, plugins[openDetailsView]);
-		}}
-		close={() => (openDetailsView = null)}
-	/>
-{/if}
-
-{#if choices}
-	<div
-		class="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 mt-2 p-2 w-96 text-xs text-neutral-300 bg-neutral-700 border border-neutral-600 rounded-lg z-40"
-	>
-		<h3 class="mb-2 font-semibold text-lg text-center">{$t("plugin_manager.choose_asset")}</h3>
-		<div class="select-wrapper">
-			<select class="w-full bg-neutral-800!" bind:value={choice} aria-label={$t("plugin_manager.choose_asset.label")}>
-				{#each choices as choice, i}
-					<option value={i}>{choice.name}</option>
+	<div class="grow min-h-0 px-6 pb-6 overflow-auto">
+		{#each sections as { id: section, title, entries, loading } (section)}
+			<h2 class="pt-3 pb-3 font-semibold text-xl text-neutral-200">{title}</h2>
+			{#if loading}
+				<p class="text-neutral-300">{$t(section == "archive" ? "plugin_manager.loading.elgato" : "plugin_manager.loading.open_source")}</p>
+			{/if}
+			<div class="grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-3 pb-4">
+				{#each entries as entry (entry.id)}
+					<ListedPlugin
+						icon={entry.icon}
+						name={entry.name}
+						detail={section == "installed" ? $t("plugin_details.version", { version: entry.version }) : entry.author}
+						description={section == "installed" ? undefined : entry.details?.description}
+						installed={section != "installed" && entry.installed != undefined}
+						disconnected={section == "installed" && !entry.installed.registered}
+						update={entry.installed ? availableUpdates[entry.installed.id] : undefined}
+						on:click={() => {
+							openArchive = section == "archive";
+							openId = entry.id;
+						}}
+					/>
 				{/each}
-			</select>
-		</div>
-		<button
-			class="mt-2 p-1 w-full text-sm text-neutral-300 bg-neutral-800 hover:bg-neutral-900 transition-colors border border-neutral-600 rounded-lg"
-			on:click={finishChoice}
-		>
-			{$t("plugin_details.install")}
-		</button>
+			</div>
+		{:else}
+			<p class="py-6 text-neutral-300">{$t("plugin_manager.no_results")}</p>
+		{/each}
+		<p class="pt-2 text-sm text-neutral-300">{$t("plugin_manager.warning", { PRODUCT_NAME })}</p>
 	</div>
+</section>
+
+{#if openEntry}
+	{@const entry = openEntry}
+	{#key entry.id}
+		<PluginDetails
+			name={entry.name}
+			author={entry.author}
+			icon={entry.icon}
+			details={entry.details}
+			installed={entry.installed}
+			version={installedById[entry.id]?.version}
+			update={entry.installed ? availableUpdates[entry.installed.id] : undefined}
+			install={entry.details || entry.archive ? () => install(entry) : undefined}
+			remove={() => removePlugin(entry.installed)}
+			close={() => (openId = null)}
+		/>
+	{/key}
 {/if}
+
+<Popup show={choices != undefined} title={$t("plugin_manager.choose_asset")} width="28rem" on:close={() => cancelChoice()}>
+	<div class="flex flex-col gap-2">
+		{#each choices ?? [] as asset, i}
+			<button
+				class="px-4 py-3 text-left font-medium bg-neutral-700 hover:bg-neutral-600 transition-colors rounded-2xl wrap-anywhere"
+				on:click={() => {
+					choice = i;
+					finishChoice(undefined);
+				}}
+			>
+				{asset.name}
+			</button>
+		{/each}
+	</div>
+</Popup>
