@@ -54,6 +54,10 @@ jobs:
       - name: check frontend
         run: deno task check
 
+      - name: check tests and scripts
+        working-directory: tests
+        run: deno check . ../scripts/update_upstream.ts
+
       - name: build app
         run: deno task tauri build --debug --no-bundle
 
