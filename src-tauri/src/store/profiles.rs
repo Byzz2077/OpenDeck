@@ -115,6 +115,7 @@ impl ProfileStores {
 
 	pub fn remove_profile(&mut self, device: &str, id: &str) {
 		self.stores.remove(&Self::canonical_id(device, id));
+		crate::events::frontend::instances::forget_images(device, id);
 	}
 
 	pub fn delete_profile(&mut self, device: &str, id: &str) {

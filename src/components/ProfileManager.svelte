@@ -40,13 +40,19 @@
 
 	export let profile: Profile;
 	let switchSeq = 0;
-	export async function setProfile(id: string) {
-		if (!device || !id) return;
-		if (value != id) {
-			value = id;
-			return;
-		}
+	let lastSwitch: Promise<void> = Promise.resolve();
+	/** Opens a profile, and waits until it has been loaded or another one was requested. */
+	export function setProfile(id: string): Promise<void> {
+		if (!device || !id) return Promise.resolve();
+		oldValue = value = id;
 		const seq = ++switchSeq;
+		// One at a time, as the backend does not keep the order of simultaneous requests. Only the latest one matters.
+		const current = lastSwitch.then(() => (seq == switchSeq ? loadProfile(id, seq) : undefined));
+		lastSwitch = current.catch((error) => console.error(`Failed to open profile ${id}`, error));
+		return current;
+	}
+
+	async function loadProfile(id: string, seq: number) {
 		const previous = profile?.id;
 		await invoke("set_selected_profile", { device: device.id, id });
 		const selected: Profile = await invoke("get_selected_profile", { device: device.id });
@@ -163,10 +169,7 @@
 
 	let oldValue: string;
 	$: {
-		if (value && value != oldValue && (!profile || profile.id != value)) {
-			setProfile(value);
-			oldValue = value;
-		}
+		if (value && value != oldValue) setProfile(value);
 	}
 
 	let showPopup: boolean = false;
@@ -215,11 +218,9 @@
 	}
 	$: if (profile) updatePreview(device.id, profile);
 
-	/** Opens a profile and waits until it has been loaded, unlike `setProfile`, which may return early. */
+	/** Opens a profile if it is not open yet. */
 	export async function openProfile(id: string) {
-		if (profile?.id == id) return;
-		oldValue = value = id;
-		await setProfile(id);
+		if (profile?.id != id || value != id) await setProfile(id);
 	}
 </script>
 

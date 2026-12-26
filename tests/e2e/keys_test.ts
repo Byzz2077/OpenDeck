@@ -106,6 +106,66 @@ test("Switch Profile opens one profile when tapped and another when held", { pro
 	);
 });
 
+test("The deck is not cleared when profiles are switched, and known images are shown at once", { profiles }, async (app) => {
+	const { deck } = app;
+	const open = async (name: string) => {
+		const start = deck.events.length;
+		await app.click(name);
+		await until(`${name} is open`, () => selected((path) => app.read(path)) == name);
+		await sleep(1000);
+		return deck.events.slice(start).filter((event) => event.event == "setImage");
+	};
+	await until("the key has an image", () => deck.image(0));
+	await sleep(1000);
+	const image = deck.image(0);
+	const others = [await open("Other"), await open("Third")];
+	const images = await open("Default");
+
+	for (const event of [...others.flat(), ...images]) assert.equal(typeof event.position, "number");
+	const key = images.filter((event) => event.controller == "Keypad" && event.position == 0);
+	assert.ok(key.length >= 2, "The known image should be followed by a new one");
+	for (const event of key) assert.equal(event.image, image);
+	// Slots without an action are still cleared.
+	assert.ok(images.some((event) => event.position == 7 && event.image == null));
+});
+
+const circle = ["Default", "Second", "Third"];
+const inCircle = Object.fromEntries(
+	circle.map((name, i) => [
+		name,
+		{
+			0: savedInstance("Keypad.0", SWITCH_PROFILE, { profile: circle[(i + 1) % 3] }, `${name} next`),
+			1: savedInstance("Keypad.1", SWITCH_PROFILE, { profile: circle[(i + 2) % 3] }, `${name} back`),
+			[2 + i]: savedInstance(`Keypad.${2 + i}`, ECHO, {}, name),
+		},
+	]),
+);
+
+test("The deck shows the right keys after profiles were switched very quickly", { profiles: inCircle }, async (app) => {
+	const { deck } = app;
+	const open = () => selected((path) => app.read(path));
+	const shown = () => Array.from({ length: 8 }, (_, position) => deck.image(position) ?? null);
+	await until("the keys have images", () => deck.image(0) && deck.image(1) && deck.image(2));
+
+	const expected: { [profile: string]: (string | null)[] } = {};
+	for (const name of ["Second", "Third", "Default"]) {
+		await app.click(name);
+		await until(`${name} is open`, () => open() == name);
+		await sleep(1000);
+		expected[name] = shown();
+	}
+	assert.equal(new Set(Object.values(expected).map((images) => images[0])).size, 3);
+
+	for (let round = 0; round < 20; round++) {
+		for (let press = 0; press < 12; press++) {
+			await deck.press(Math.random() < 0.5 ? 0 : 1, Math.random() * 25);
+			await sleep(Math.random() * [5, 15, 60][round % 3]);
+		}
+		await sleep(700);
+		assert.deepEqual(shown(), expected[open()], `Round ${round} ended on ${open()}`);
+	}
+});
+
 test(
 	"Multi actions run their steps in order",
 	{

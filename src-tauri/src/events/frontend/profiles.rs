@@ -65,7 +65,6 @@ pub async fn set_selected_profile(device: String, id: String) -> Result<(), Erro
 				}
 			}
 		}
-		let _ = crate::events::outbound::devices::clear_screen(device.clone()).await;
 	}
 
 	// We must use the mutable version of get_profile_store in order to create the store if it does not exist.
@@ -87,8 +86,14 @@ pub async fn set_selected_profile(device: String, id: String) -> Result<(), Erro
 		}
 	}
 	store.save()?;
+	let new_profile = store.value.clone();
 
-	locks.device_stores.set_selected_profile(&device, id)?;
+	locks.device_stores.set_selected_profile(&device, id.clone())?;
+	drop(locks);
+
+	if selected_profile != id {
+		super::instances::show_latest_images(&new_profile, &device).await;
+	}
 
 	Ok(())
 }

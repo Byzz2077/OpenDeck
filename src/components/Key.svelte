@@ -59,7 +59,9 @@
 	});
 
 	listen("key_moved", ({ payload }: { payload: { context: Context; pressed: boolean } }) => {
-		if (JSON.stringify(context) == JSON.stringify(payload.context)) pressed = payload.pressed;
+		// The profile is not compared, as it may have changed between pressing the key and releasing it.
+		const { device, controller, position } = payload.context;
+		if (context?.device == device && context.controller == controller && context.position == position) pressed = payload.pressed;
 	});
 
 	function select(event: MouseEvent | KeyboardEvent) {
@@ -178,7 +180,7 @@
 			try {
 				const ctx = canvas?.getContext("2d");
 				if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
-				if (active) await invoke("update_image", { context, image: null });
+				if (active) await invoke("update_image", { context, image: null, temporary: false });
 			} finally {
 				unlock();
 			}
