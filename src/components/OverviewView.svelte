@@ -82,6 +82,10 @@
 					<span class="block px-2 pb-1 font-bold text-xl text-neutral-200">{root.name}</span>
 					<ProfilePreview {device} profile={previews[id]} cell={rootCell} plain />
 				</button>
+				{#if linked.length}
+					<!-- Starts at the outline while the deck is selected, instead of running through it. -->
+					<span class="shrink-0 h-1 bg-neutral-500 {current == id ? 'w-6 ml-2' : 'w-8'}" aria-hidden="true"></span>
+				{/if}
 			{/if}
 
 			<div class="flex flex-col grow gap-2.5 min-w-0">
@@ -89,14 +93,20 @@
 					{@const colour = groupColour(colours, group)}
 					<div class="flex flex-row items-stretch">
 						<div class="relative shrink-0 w-12" aria-hidden="true">
-							{#if linked.length > 1}
-								<span
-									class="absolute left-0 w-1 bg-violet-300"
-									style:top={i == 0 ? "calc(50% - 2px)" : "-0.625rem"}
-									style:bottom={i == linked.length - 1 ? "calc(50% - 2px)" : "0"}
-								></span>
+							{#if linked.length > 1 && i == 0}
+								<span class="absolute left-0 top-[calc(50%-2px)] bottom-0 w-4 border-t-4 border-l-4 border-neutral-500 rounded-tl-2xl"></span>
+							{:else if linked.length > 1 && i == linked.length - 1}
+								<span class="absolute left-0 -top-2.5 bottom-[calc(50%-2px)] w-4 border-b-4 border-l-4 border-neutral-500 rounded-bl-2xl"></span>
+							{:else}
+								<span class="absolute left-0 top-[calc(50%-2px)] w-4 h-1 bg-neutral-500"></span>
+								{#if linked.length > 1}
+									<span class="absolute left-0 -top-2.5 bottom-0 w-1 bg-neutral-500"></span>
+								{/if}
 							{/if}
-							<span class="absolute top-1/2 left-0 w-full h-1 -translate-y-1/2" style:background={colour.accent}></span>
+							<span
+								class="absolute left-4 right-0 top-[calc(50%-2px)] h-1"
+								style:background="linear-gradient(to right, var(--color-neutral-500), {colour.accent})"
+							></span>
 						</div>
 						<div class="flex flex-row flex-wrap grow items-center gap-x-5 gap-y-3 min-w-0 p-2.5 rounded-3xl" style:background={colour.stage}>
 							<img
