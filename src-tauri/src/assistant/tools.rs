@@ -643,6 +643,12 @@ fn read_image(image: &str) -> Result<Option<String>> {
 		bail!("the image is too large");
 	}
 	if image.starts_with("<svg") || image.starts_with("<?xml") {
+		// Standalone SVG files aren't rendered without a namespace.
+		let image = if image.contains("http://www.w3.org/2000/svg") {
+			image.to_owned()
+		} else {
+			image.replacen("<svg", r#"<svg xmlns="http://www.w3.org/2000/svg""#, 1)
+		};
 		return Ok(Some(format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(image))));
 	}
 	if ["png", "jpeg", "webp", "gif", "svg+xml"].iter().any(|kind| image.starts_with(&format!("data:image/{kind};base64,"))) {
@@ -967,6 +973,16 @@ mod tests {
 		for name in ["", " ", "~draft-1/1", "../Music", "a/b/c", "a.b", "a\\b"] {
 			assert!(!valid_profile_name(name), "{name}");
 		}
+	}
+
+	#[test]
+	fn svg_images_get_a_namespace() {
+		use base64::Engine;
+		let decode = |url: String| String::from_utf8(base64::engine::general_purpose::STANDARD.decode(url.split_once(',').unwrap().1).unwrap()).unwrap();
+		let with_namespace = r#"<svg xmlns="http://www.w3.org/2000/svg" width="1"/>"#;
+		assert_eq!(decode(read_image(r#"<svg width="1"/>"#).unwrap().unwrap()), with_namespace);
+		assert_eq!(decode(read_image(with_namespace).unwrap().unwrap()), with_namespace);
+		assert!(read_image("https://example.com/image.png").is_err());
 	}
 
 	#[test]
