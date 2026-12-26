@@ -1,0 +1,27 @@
+{
+	"Name": "Test",
+	"Author": "OpenDeck",
+	"Version": "1.0.0",
+	"Icon": "icon",
+	"Category": "Test",
+	"DeviceNamespace": "xx",
+	"CodePathLin": "plugin.ts",
+	"OS": [{ "Platform": "linux" }],
+	"Actions": [
+		{
+			"Name": "Echo",
+			"UUID": "test.echo",
+			"Icon": "icon",
+			"Tooltip": "Reports what happens to it",
+			"PropertyInspectorPath": "settings.html",
+			"States": [{ "Image": "icon" }]
+		},
+		{
+			"Name": "Bar",
+			"UUID": "test.bar",
+			"Icon": "icon",
+			"Controllers": ["Infobar"],
+			"States": [{ "Image": "icon" }]
+		}
+	]
+}
