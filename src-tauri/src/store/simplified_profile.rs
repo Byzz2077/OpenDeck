@@ -60,132 +60,13 @@ impl DiskActionContext {
 	}
 }
 
-/// Get the lowercase file extension for a data URL from its MIME subtype, e.g. `png` for `data:image/png;base64,...` and `svg` for `data:image/svg+xml,...`.
-fn data_url_extension(url: &str) -> Option<String> {
-	let rest = if url.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:")) {
-		&url[5..]
-	} else {
-		return None;
-	};
-	let (_, subtype) = rest.split_once(',')?.0.split_once('/')?;
-	subtype.split([';', '+']).next().filter(|extension| !extension.is_empty()).map(str::to_ascii_lowercase)
-}
-
-/// Check whether an `<svg ...>` start tag (without `<svg` prefix and `>`) already declares a default `xmlns` attribute.
-fn has_default_xmlns(attrs: &str) -> bool {
-	let bytes = attrs.as_bytes();
-	let mut i = 0;
-	let mut quote: Option<u8> = None;
-	while i < bytes.len() {
-		let b = bytes[i];
-		if let Some(q) = quote {
-			if b == q {
-				quote = None;
-			}
-			i += 1;
-			continue;
-		}
-		if b == b'"' || b == b'\'' {
-			quote = Some(b);
-			i += 1;
-			continue;
-		}
-		let at_boundary = i == 0 || bytes[i - 1].is_ascii_whitespace();
-		if at_boundary && bytes.get(i..i + 5).is_some_and(|s| s.eq_ignore_ascii_case(b"xmlns")) {
-			let mut j = i + 5;
-			while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-				j += 1;
-			}
-			if bytes.get(j) == Some(&b'=') {
-				return true;
-			}
-		}
-		i += 1;
-	}
-	false
-}
-
-/// Find the byte range `(tag_name_end, tag_close)` of the root `<svg ...>` start tag,
-/// skipping leading whitespace, XML declarations (`<?...?>`), comments (`<!--...-->`), and `<!DOCTYPE ...>`.
-fn find_root_svg_start_tag(text: &str) -> Option<(usize, usize)> {
-	let mut i = 0;
-	let bytes = text.as_bytes();
-	loop {
-		while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-			i += 1;
-		}
-		if i >= bytes.len() || bytes[i] != b'<' {
-			return None;
-		}
-		if text[i..].starts_with("<!--") {
-			let end = text[i + 4..].find("-->")?;
-			i += 4 + end + 3;
-		} else if text[i..].starts_with("<?") {
-			let end = text[i + 2..].find("?>")?;
-			i += 2 + end + 2;
-		} else if text.get(i..i + 9).is_some_and(|s| s.eq_ignore_ascii_case("<!doctype")) {
-			let end = text[i + 9..].find('>')?;
-			i += 9 + end + 1;
-		} else {
-			break;
-		}
-	}
-
-	if !text.get(i..i + 4).is_some_and(|s| s.eq_ignore_ascii_case("<svg")) {
-		return None;
-	}
-	let after_tag = i + 4;
-	if !matches!(bytes.get(after_tag), Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')) {
-		return None;
-	}
-
-	let mut j = after_tag;
-	let mut quote: Option<u8> = None;
-	while j < bytes.len() {
-		let b = bytes[j];
-		if let Some(q) = quote {
-			if b == q {
-				quote = None;
-			}
-		} else if b == b'"' || b == b'\'' {
-			quote = Some(b);
-		} else if b == b'>' {
-			return Some((after_tag, j));
-		}
-		j += 1;
-	}
-	None
-}
-
-/// Ensure standalone `<svg>` markup carries an `xmlns` attribute so browsers accept it in `<img>` elements.
-fn ensure_svg_xmlns(data: Vec<u8>) -> Vec<u8> {
-	let Ok(text) = std::str::from_utf8(&data) else {
-		return data;
-	};
-	let Some((after_tag, tag_end)) = find_root_svg_start_tag(text) else {
-		return data;
-	};
-	if has_default_xmlns(&text[after_tag..tag_end]) {
-		return data;
-	}
-	let mut out = String::with_capacity(text.len() + 35);
-	out.push_str(&text[..after_tag]);
-	out.push_str(r#" xmlns="http://www.w3.org/2000/svg""#);
-	out.push_str(&text[after_tag..]);
-	out.into_bytes()
-}
-
-/// Decode a `data:` URL payload (base64 or percent-encoded) into raw file bytes.
-fn decode_data_url_payload(url: &str, extension: &str) -> Option<Vec<u8>> {
-	let (meta, payload) = url.split_once(',')?;
-	let is_base64 = meta.split(';').skip(1).any(|param| param.trim().eq_ignore_ascii_case("base64"));
-	let data = if is_base64 {
-		use base64::Engine;
-		base64::engine::general_purpose::STANDARD.decode(payload).ok()?
-	} else {
-		urlencoding::decode_binary(payload.as_bytes()).into_owned()
-	};
-	if extension.eq_ignore_ascii_case("svg") { Some(ensure_svg_xmlns(data)) } else { Some(data) }
+/// Get the file extension for a data URL from its MIME subtype, e.g. `png` for `data:image/png;base64,...` and `svg` for `data:image/svg+xml,...`.
+fn data_url_extension(url: &str) -> Option<&str> {
+	let (_, subtype) = url.strip_prefix("data:")?.split_once(',')?.0.split_once('/')?;
+	subtype
+		.split([';', '+'])
+		.next()
+		.filter(|extension| !extension.is_empty() && extension.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -221,8 +102,19 @@ impl From<ActionInstance> for DiskActionInstance {
 			}
 
 			if let Some(extension) = data_url_extension(image) {
-				let Some(data) = decode_data_url_payload(image, &extension) else {
-					return;
+				let data = if image.contains(";base64,") {
+					use base64::Engine;
+					let Ok(data) = base64::engine::general_purpose::STANDARD.decode(image.split_once(";base64,").unwrap().1) else {
+						return;
+					};
+					data
+				} else {
+					let data = urlencoding::decode_binary(image.split_once(',').unwrap().1.as_bytes()).into_owned();
+					match std::str::from_utf8(&data) {
+						// Standalone SVG files aren't rendered without a namespace.
+						Ok(svg) if extension == "svg" && !svg.contains("http://www.w3.org/2000/svg") => svg.replacen("<svg", r#"<svg xmlns="http://www.w3.org/2000/svg""#, 1).into_bytes(),
+						_ => data,
+					}
 				};
 
 				let filename = format!("{}{}.{}", index, suffix, extension);
