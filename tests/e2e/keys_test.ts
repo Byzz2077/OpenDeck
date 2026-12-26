@@ -129,6 +129,43 @@ test("The deck is not cleared when profiles are switched, and known images are s
 	assert.ok(images.some((event) => event.position == 7 && event.image == null));
 });
 
+const circle = ["Default", "Second", "Third"];
+const inCircle = Object.fromEntries(
+	circle.map((name, i) => [
+		name,
+		{
+			0: savedInstance("Keypad.0", SWITCH_PROFILE, { profile: circle[(i + 1) % 3] }, `${name} next`),
+			1: savedInstance("Keypad.1", SWITCH_PROFILE, { profile: circle[(i + 2) % 3] }, `${name} back`),
+			[2 + i]: savedInstance(`Keypad.${2 + i}`, ECHO, {}, name),
+		},
+	]),
+);
+
+test("The deck shows the right keys after profiles were switched very quickly", { profiles: inCircle }, async (app) => {
+	const { deck } = app;
+	const open = () => selected((path) => app.read(path));
+	const shown = () => Array.from({ length: 8 }, (_, position) => deck.image(position) ?? null);
+	await until("the keys have images", () => deck.image(0) && deck.image(1) && deck.image(2));
+
+	const expected: { [profile: string]: (string | null)[] } = {};
+	for (const name of ["Second", "Third", "Default"]) {
+		await app.click(name);
+		await until(`${name} is open`, () => open() == name);
+		await sleep(1000);
+		expected[name] = shown();
+	}
+	assert.equal(new Set(Object.values(expected).map((images) => images[0])).size, 3);
+
+	for (let round = 0; round < 20; round++) {
+		for (let press = 0; press < 12; press++) {
+			await deck.press(Math.random() < 0.5 ? 0 : 1, Math.random() * 25);
+			await sleep(Math.random() * [5, 15, 60][round % 3]);
+		}
+		await sleep(700);
+		assert.deepEqual(shown(), expected[open()], `Round ${round} ended on ${open()}`);
+	}
+});
+
 test(
 	"Multi actions run their steps in order",
 	{
