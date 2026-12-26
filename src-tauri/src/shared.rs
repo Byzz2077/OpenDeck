@@ -364,7 +364,7 @@ pub struct TriggerDescription {
 }
 
 /// Location metadata of a slot.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Context {
 	pub device: String,
 	pub profile: String,

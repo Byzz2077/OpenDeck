@@ -106,6 +106,29 @@ test("Switch Profile opens one profile when tapped and another when held", { pro
 	);
 });
 
+test("The deck is not cleared when profiles are switched, and known images are shown at once", { profiles }, async (app) => {
+	const { deck } = app;
+	const open = async (name: string) => {
+		const start = deck.events.length;
+		await app.click(name);
+		await until(`${name} is open`, () => selected((path) => app.read(path)) == name);
+		await sleep(1000);
+		return deck.events.slice(start).filter((event) => event.event == "setImage");
+	};
+	await until("the key has an image", () => deck.image(0));
+	await sleep(1000);
+	const image = deck.image(0);
+	const others = [await open("Other"), await open("Third")];
+	const images = await open("Default");
+
+	for (const event of [...others.flat(), ...images]) assert.equal(typeof event.position, "number");
+	const key = images.filter((event) => event.controller == "Keypad" && event.position == 0);
+	assert.ok(key.length >= 2, "The known image should be followed by a new one");
+	for (const event of key) assert.equal(event.image, image);
+	// Slots without an action are still cleared.
+	assert.ok(images.some((event) => event.position == 7 && event.image == null));
+});
+
 test(
 	"Multi actions run their steps in order",
 	{

@@ -5,7 +5,9 @@ use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context,
 use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_profile_now};
 
 use std::path::Path;
+use std::sync::LazyLock;
 
+use dashmap::DashMap;
 use tauri::{AppHandle, Emitter, Manager, command};
 use tokio::fs::remove_dir_all;
 
@@ -369,8 +371,46 @@ pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_
 	Ok(parent_settings)
 }
 
+/// The latest image of each slot that has been shown, so that a profile can be shown again before the window has drawn it.
+static LATEST_IMAGES: LazyLock<DashMap<Context, String>> = LazyLock::new(DashMap::new);
+
+/// Shows a profile that was just selected, as far as its images are known. The window draws the rest, and anything that has changed.
+/// Slots without a known image keep the previous one until then, as clearing them first would make the device flicker.
+pub async fn show_latest_images(profile: &crate::shared::Profile, device: &str) {
+	let slots = [("Keypad", &profile.keys), ("Encoder", &profile.sliders), ("Infobar", &profile.infobars)];
+	for (controller, instances) in slots {
+		for (position, instance) in instances.iter().enumerate() {
+			let context = Context {
+				device: device.to_owned(),
+				profile: profile.id.clone(),
+				controller: controller.to_owned(),
+				position: position as u8,
+			};
+			let image = LATEST_IMAGES.get(&context).map(|image| image.clone());
+			if instance.is_none() || image.is_some() {
+				send_image(context, image.filter(|_| instance.is_some())).await;
+			}
+		}
+	}
+}
+
+/// Forgets the images of a profile that no longer exists.
+pub fn forget_images(device: &str, profile: &str) {
+	LATEST_IMAGES.retain(|context, _| context.device != device || context.profile != profile);
+}
+
+/// Shows an image on the device. Temporary ones, such as those of pressed keys, are not shown again later.
 #[command]
-pub async fn update_image(context: Context, image: Option<String>) {
+pub async fn update_image(context: Context, image: Option<String>, temporary: bool) {
+	match &image {
+		Some(image) if !temporary => drop(LATEST_IMAGES.insert(context.clone(), image.clone())),
+		Some(_) => (),
+		None => drop(LATEST_IMAGES.remove(&context)),
+	}
+	send_image(context, image).await;
+}
+
+async fn send_image(context: Context, image: Option<String>) {
 	if Some(&context.profile) != crate::store::profiles::DEVICE_STORES.write().await.get_selected_profile(&context.device).ok().as_ref() {
 		return;
 	}
