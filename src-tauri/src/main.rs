@@ -308,14 +308,18 @@ If you have already donated, thank you so much for your support!"#,
 			}
 
 			async fn update() -> Result<(), anyhow::Error> {
+				let repository = built_info::PKG_REPOSITORY.trim_start_matches("https://github.com/");
 				let res = reqwest::Client::new()
-					.get("https://api.github.com/repos/nekename/OpenDeck/releases/latest")
+					.get(format!("https://api.github.com/repos/{repository}/releases/latest"))
 					.header("Accept", "application/vnd.github+json")
 					.header("User-Agent", "OpenDeck")
 					.send()
-					.await?
-					.json::<serde_json::Value>()
 					.await?;
+				if res.status() == reqwest::StatusCode::NOT_FOUND {
+					// Nothing has been released yet.
+					return Ok(());
+				}
+				let res = res.json::<serde_json::Value>().await?;
 				let Some(tag_name) = res.get("tag_name").and_then(|v| v.as_str()) else {
 					return Err(anyhow::anyhow!("no tag name in latest release response"));
 				};
