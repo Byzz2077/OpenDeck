@@ -3,7 +3,7 @@ import type { Context } from "./Context.ts";
 import type { DeviceInfo } from "./DeviceInfo.ts";
 import type { Profile } from "./Profile.ts";
 
-import { linkedProfile } from "./profileIcons.ts";
+import { linkedProfile } from "./profileLinks.ts";
 import { linkName } from "./profileNames.ts";
 import { inspectedInstance } from "./propertyInspector.ts";
 
