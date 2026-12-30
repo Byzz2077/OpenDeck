@@ -1,12 +1,7 @@
 import type { Profile } from "./Profile.ts";
 
+import { linkedProfile } from "./profileLinks.ts";
 import { getImage } from "./rendererHelper.ts";
-
-/** The profile that a "switch profile" action opens, for the built-in action and for Hold Switch. */
-export function linkedProfile(settings: any): string | undefined {
-	const target = settings?.tap ?? settings?.profile;
-	return typeof target == "string" && target ? target : undefined;
-}
 
 /** Icons for profiles, taken from the custom images of keys that open them. */
 export function findProfileIcons(profiles: { [id: string]: Profile } | undefined): { [profile: string]: string } {
