@@ -224,44 +224,48 @@
 	}
 </script>
 
-<nav
-	class="flex flex-row shrink-0 items-center gap-2 px-5 pt-2 pb-4 overflow-x-auto"
-	aria-label={$t("profile_manager.label")}
-	on:wheel={(event) => {
-		if (!event.deltaX) event.currentTarget.scrollLeft += event.deltaY;
-	}}
->
-	{#each sections as { folder, groups } (folder)}
-		{#if folder}
-			<h2 class="shrink-0 pl-2 text-sm font-medium text-neutral-300">{folder}</h2>
-		{/if}
-		{#each groups as { name, pages } (pages[0].id)}
-			{@const active = pages.some(({ id }) => id == value)}
-			{@const shown = active ? value : pages[0].id}
-			<button
-				class="flex flex-row flex-1 shrink-0 items-center gap-3 min-w-fit max-w-64 p-2 pr-3 text-left font-semibold rounded-2xl transition-transform hover:-translate-y-0.5 active:scale-95 {active
-					? 'bg-(--accent) text-neutral-800'
-					: 'bg-black/35 text-neutral-200'}"
-				on:click={() => {
-					if (!active) value = pages[0].id;
-				}}
-				title={shown}
-				aria-current={active}
-			>
-				<ProfilePreview {device} profile={$profilePreviews[device.id]?.[shown]} />
-				<span class="whitespace-nowrap">{name}</span>
-			</button>
-		{/each}
-	{/each}
+<div class="flex flex-row shrink-0 gap-2 pl-5">
 	<button
-		class="flex shrink-0 justify-center items-center w-12 h-12 text-neutral-200 bg-black/35 hover:bg-black/50 transition-colors rounded-2xl"
+		class="flex shrink-0 self-center justify-center items-center w-12 h-12 mt-2 mb-4 text-neutral-200 bg-black/35 hover:bg-black/50 transition-colors rounded-2xl"
 		on:click={() => (showPopup = true)}
 		title={$t("profile_manager.edit")}
 		aria-label={$t("profile_manager.edit")}
 	>
 		<Pencil size="20" />
 	</button>
-</nav>
+
+	<!-- The space for the scrollbar is always reserved, so the bar keeps its height when it appears. -->
+	<nav
+		class="flex flex-row grow items-center gap-2 min-w-0 pt-2 pb-1.5 pr-5 overflow-x-scroll"
+		aria-label={$t("profile_manager.label")}
+		on:wheel={(event) => {
+			if (!event.deltaX) event.currentTarget.scrollLeft += event.deltaY;
+		}}
+	>
+		{#each sections as { folder, groups } (folder)}
+			{#if folder}
+				<h2 class="shrink-0 pl-2 text-sm font-medium text-neutral-300">{folder}</h2>
+			{/if}
+			{#each groups as { name, pages } (pages[0].id)}
+				{@const active = pages.some(({ id }) => id == value)}
+				{@const shown = active ? value : pages[0].id}
+				<button
+					class="flex flex-row flex-1 shrink-0 items-center gap-3 min-w-fit max-w-64 p-2 pr-3 text-left font-semibold rounded-2xl transition-transform hover:-translate-y-0.5 active:scale-95 {active
+						? 'bg-(--accent) text-neutral-800'
+						: 'bg-black/35 text-neutral-200'}"
+					on:click={() => {
+						if (!active) value = pages[0].id;
+					}}
+					title={shown}
+					aria-current={active}
+				>
+					<ProfilePreview {device} profile={$profilePreviews[device.id]?.[shown]} />
+					<span class="whitespace-nowrap">{name}</span>
+				</button>
+			{/each}
+		{/each}
+	</nav>
+</div>
 
 <Popup show={showPopup} title="{device.name} {$t('profile_manager.profiles')}" width="36rem" on:close={() => (showPopup = false)}>
 	<div class="flex flex-row mt-2 mb-1">
