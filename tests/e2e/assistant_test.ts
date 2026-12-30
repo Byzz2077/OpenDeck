@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { AiApp, BAR, DEVICE, ECHO, MULTI_ACTION, OPEN_URL, RUN_COMMAND, savedInstance, svg, SWITCH_PROFILE, test, until } from "./harness.ts";
+import { AiApp, BAR, DEVICE, ECHO, MULTI_ACTION, OPEN_URL, RUN_COMMAND, savedInstance, svg, SWITCH_PROFILE, test, TOGGLE_ACTION, until } from "./harness.ts";
 
 const settings = { assistant: true };
 const profiles = {
@@ -182,6 +182,46 @@ test("Keys can be swapped with their images", { settings, profiles }, async (app
 	const image = (position: number) => Deno.readTextFileSync(`${app.config}/images/${DEVICE}/~draft-${draft}/1/Keypad.${position}.0/0-user.svg`);
 	assert.match(image(0), /#0000ff/);
 	assert.match(image(1), /#ff0000/);
+});
+
+test("Several edits of the same key build on each other", { settings, profiles }, async (app) => {
+	const ai = await app.connectAi();
+	const { draft } = await ai.use("create_draft", { title: "States" });
+	const steps = ["a", "b"].map((word) => ({ action: ECHO, settings: { word } }));
+	await ai.use("edit_draft", {
+		draft,
+		profile: "Default",
+		keys: [
+			{ slot: "key 3", action: TOGGLE_ACTION, steps },
+			{ slot: "key 3", state: 0, image: svg("#ff0000") },
+			{ slot: "key 1", settings: { word: "changed" } },
+			{ slot: "key 3", state: 1, image: svg("#0000ff") },
+			{ slot: "key 1", title: "Changed" },
+		],
+	});
+	const image = (state: number) => Deno.readTextFileSync(`${app.config}/images/${DEVICE}/~draft-${draft}/1/Keypad.2.0/${state}-user.svg`);
+	assert.match(image(0), /#ff0000/);
+	assert.match(image(1), /#0000ff/);
+
+	const { slots } = (await ai.use("get_draft", { draft })).profiles.Default;
+	assert.equal(slots["key 3"].steps.length, 2);
+	assert.equal(slots["key 1"].settings.word, "changed");
+	assert.equal(slots["key 1"].title, "Changed");
+
+	// Clearing a key or copying another one to it still starts over.
+	await ai.use("edit_draft", {
+		draft,
+		profile: "Default",
+		keys: [
+			{ slot: "key 1", title: "Gone" },
+			{ slot: "key 1", copy_from: { slot: "key 2" } },
+			{ slot: "key 2", title: "Gone" },
+			{ slot: "key 2", clear: true },
+		],
+	});
+	const after = (await ai.use("get_draft", { draft })).profiles.Default.slots;
+	assert.equal(after["key 1"].title, "Old");
+	assert.equal(after["key 2"], undefined);
 });
 
 test("Only small and harmless changes are made without asking", { settings: { assistant: true, assistant_small_changes: true }, profiles }, async (app) => {

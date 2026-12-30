@@ -10,6 +10,7 @@ export const DEVICE = "xx-1";
 export const ECHO = "test.echo";
 export const BAR = "test.bar";
 export const MULTI_ACTION = "opendeck.multiaction";
+export const TOGGLE_ACTION = "opendeck.toggleaction";
 const STARTER_PACK = "com.amansprojects.starterpack";
 export const SWITCH_PROFILE = `${STARTER_PACK}.switchprofile`;
 export const RUN_COMMAND = `${STARTER_PACK}.runcommand`;

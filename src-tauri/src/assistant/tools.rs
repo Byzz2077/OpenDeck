@@ -796,12 +796,20 @@ async fn edit_draft(arguments: EditArguments) -> Result<Value> {
 	let draft = drafts::get(draft.id)?;
 
 	// Everything is read before anything is written, so that keys can be swapped, and nothing is changed if one edit is invalid.
-	let mut results = vec![];
+	let mut results: Vec<(SlotContext, Option<ActionInstance>)> = vec![];
 	for (edit, slot) in arguments.keys.iter().zip(&slots) {
 		let context = slot.context(&device.id, &profile.id);
-		let instance = read_slot(edit, &context, &draft, &profile, &device).await.with_context(|| edit.slot.clone())?;
+		// Several edits of one slot build on each other, such as one for each state of an action.
+		let earlier = results.iter().position(|(other, _)| *other == context);
+		let instance = match earlier {
+			Some(index) if !edit.clear && edit.copy_from.is_none() => results[index].1.take(),
+			_ => read_slot(edit, &context, &draft, &profile, &device).await.with_context(|| edit.slot.clone())?,
+		};
 		let instance = edit_instance(edit, &context, instance).await.with_context(|| edit.slot.clone())?;
-		results.push((context, instance));
+		match earlier {
+			Some(index) => results[index].1 = instance,
+			None => results.push((context, instance)),
+		}
 	}
 
 	let mut locks = acquire_locks_mut().await;
