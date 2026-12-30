@@ -119,11 +119,11 @@ test("Drafts can be tried, adjusted, accepted and undone", { settings, profiles 
 	assert.deepEqual((await shown(ai)).profiles, ["Default"]);
 	await app.click("Done trying");
 	await until("the normal profile is open", async () => (await shown(ai)).shown == "Default");
+	// The window goes back to the draft once it has loaded the profile, which is a moment later.
+	await app.sees("Test AI suggests");
 
 	// Keys that the user has changed in the meantime are kept.
 	await app.click("Deck");
-	// The window loads the profile a moment after it is open, which clears the selection.
-	await until("the window shows the normal profile", () => app.script("return !document.body.innerText.includes('This is a draft')"));
 	await app.selectKey(1);
 	await app.setTitle("Changed");
 	await until("the title is saved", async () => (await ai.slots())["key 2"].title == "Changed");
