@@ -9,7 +9,7 @@
 
 	import { t } from "$lib/i18n";
 	import { keyPanelMode, type KeyPanelMode } from "$lib/keyPanel";
-	import { CanvasLock, renderImage, resizeImage } from "$lib/rendererHelper";
+	import { CanvasLock, importImage, renderImage } from "$lib/rendererHelper";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -60,7 +60,7 @@
 	}
 
 	async function setImage(dataUrl: string) {
-		edit({ image_override: (await resizeImage(dataUrl)) ?? dataUrl });
+		edit({ image_override: await importImage(dataUrl, !wide) });
 	}
 
 	function setImageFromFile(file: File | undefined) {

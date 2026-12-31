@@ -92,6 +92,17 @@ pub async fn update_image(context: &crate::shared::Context, image: Option<&str>)
 	Ok(())
 }
 
+/// Show an image on a key without encoding it for anything else first.
+pub async fn update_key(context: &crate::shared::Context, image: image::DynamicImage) -> Result<(), anyhow::Error> {
+	if let Some(device) = ELGATO_DEVICES.read().await.get(&context.device)
+		&& device.kind().is_visual()
+	{
+		device.set_button_image(context.position, image).await?;
+		device.flush().await?;
+	}
+	Ok(())
+}
+
 /// Clear all touchpoint LEDs on a device by setting them to black.
 async fn clear_all_touchpoints(device: &AsyncStreamDeck) {
 	for i in 0..device.kind().touchpoint_count() {

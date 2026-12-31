@@ -41,6 +41,108 @@ export class CanvasLock {
 	}
 }
 
+/** Whether a picture that the user has chosen may be animated. */
+export function isAnimated(image: string | null): image is string {
+	return image != null && /^data:image\/(gif|webp);|\.(gif|webp)$/i.test(image);
+}
+
+function loadImage(source: string): Promise<HTMLImageElement> {
+	const image = document.createElement("img");
+	image.crossOrigin = "anonymous";
+	image.src = source;
+	return new Promise((resolve, reject) => {
+		image.onload = () => resolve(image);
+		image.onerror = reject;
+	});
+}
+
+function createCanvas(width: number, height: number): HTMLCanvasElement {
+	return Object.assign(document.createElement("canvas"), { width, height });
+}
+
+/** Draws with a rotation around the center of the canvas. */
+function rotated(context: CanvasRenderingContext2D, rotation: number, draw: () => void) {
+	const { width, height } = context.canvas;
+	context.save();
+	context.translate(width / 2, height / 2);
+	context.rotate((rotation * Math.PI) / 180);
+	context.translate(-width / 2, -height / 2);
+	draw();
+	context.restore();
+}
+
+function hasBackground(state: ActionState): boolean {
+	return !state.background_colour.startsWith("#000000");
+}
+
+function drawPicture(context: CanvasRenderingContext2D, state: ActionState, image: HTMLImageElement) {
+	const { width, height } = context.canvas;
+	if (hasBackground(state)) {
+		context.fillStyle = state.background_colour;
+		context.fillRect(0, 0, width, height);
+	}
+
+	context.imageSmoothingQuality = "high";
+	const imageScale = Math.max(10, state.image_scale || 100) / 100;
+	const xScaled = width * imageScale;
+	const yScaled = height * imageScale;
+	context.drawImage(image, (width - xScaled) / 2, (height - yScaled) / 2, xScaled, yScaled);
+}
+
+function drawText(context: CanvasRenderingContext2D, state: ActionState) {
+	const { width, height } = context.canvas;
+	// Use height for scale to handle rectangular infobar canvases
+	const scale = height / 144;
+	const textSource = state.text_override || state.text;
+	const size = state.size * 2 * scale;
+	context.textAlign = "center";
+	context.font = (state.style.includes("Bold") ? "bold " : "") + (state.style.includes("Italic") ? "italic " : "") + `${size}px "${state.family}", sans-serif`;
+	context.fillStyle = state.colour;
+	context.strokeStyle = state.stroke_colour;
+	context.lineWidth = state.stroke_size * scale;
+	context.textBaseline = "top";
+	const x = width / 2;
+	let y = height / 2 - size * textSource.split("\n").length * 0.5;
+	switch (state.alignment) {
+		case "top":
+			y = context.lineWidth;
+			break;
+		case "bottom":
+			y = height - size * textSource.split("\n").length - context.lineWidth;
+			break;
+	}
+	for (const [index, line] of Object.entries(textSource.split("\n"))) {
+		context.strokeText(line, x, y + size * parseInt(index));
+		context.fillText(line, x, y + size * parseInt(index));
+		if (state.underline) {
+			const width = context.measureText(line).width;
+			// Set to black for the outline, since it uses the same fill style info as the text colour.
+			context.fillStyle = "black";
+			context.fillRect(x - width / 2 - 3, y + size * parseInt(index) + size, width + 6, 9);
+			// Reset to the user's choice of text colour.
+			context.fillStyle = state.colour;
+			context.fillRect(x - width / 2, y + size * parseInt(index) + size + 4, width, 3);
+		}
+	}
+}
+
+/** Lets the browser play an animated picture behind a canvas, or removes it. */
+function setBackdrop(canvas: HTMLCanvasElement, state: ActionState | null, source: string = "") {
+	const scale = Math.max(10, state?.image_scale || 100);
+	Object.assign(canvas.style, {
+		backgroundImage: state ? `url("${source}")` : "",
+		backgroundSize: state ? `${scale}% ${scale}%` : "",
+		backgroundPosition: state ? "center" : "",
+		backgroundRepeat: state ? "no-repeat" : "",
+		backgroundColor: state && hasBackground(state) ? state.background_colour : "",
+	});
+}
+
+export function clearCanvas(canvas: HTMLCanvasElement) {
+	setBackdrop(canvas, null);
+	canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+}
+
 export async function renderImage(
 	canvas: HTMLCanvasElement | null,
 	slotContext: Context | null,
@@ -51,143 +153,83 @@ export async function renderImage(
 	processImage: boolean,
 	active: boolean,
 	pressed: boolean,
-	rotation?: number,
+	rotation: number = 0,
 ) {
-	// Create canvas
-	let scale = 1;
-	if (!canvas) {
-		canvas = document.createElement("canvas");
-		canvas.width = 144;
-		canvas.height = 144;
-	} else {
-		// Use height for scale to handle rectangular infobar canvases
-		scale = canvas.height / 144;
-	}
-
+	canvas ??= createCanvas(144, 144);
+	const { width, height } = canvas;
 	const context = canvas.getContext("2d");
 	if (!context) return;
 
-	context.save();
-	if (rotation) {
-		context.translate(canvas.width / 2, canvas.height / 2);
-		context.rotate((rotation * Math.PI) / 180);
-		context.translate(-canvas.width / 2, -canvas.height / 2);
-	}
-
+	const imageSource = state.image_override ?? state.image;
+	const source = processImage ? getImage(imageSource, fallback) : imageSource;
+	let picture: HTMLImageElement | undefined;
 	try {
-		// Load image
-		const image = document.createElement("img");
-		image.crossOrigin = "anonymous";
-		const imageSource = state.image_override ?? state.image;
-		image.src = processImage ? getImage(imageSource, fallback) : imageSource;
-		if (image.src == undefined) return;
-		await new Promise((resolve, reject) => {
-			image.onload = resolve;
-			image.onerror = reject;
-		});
-
-		context.clearRect(0, 0, canvas.width, canvas.height);
-
-		// Draw background color
-		if (!state.background_colour.startsWith("#000000")) {
-			context.fillStyle = state.background_colour;
-			context.fillRect(0, 0, canvas.width, canvas.height);
-		}
-
-		// Draw image
-		context.imageSmoothingQuality = "high";
-		const imageScale = Math.max(10, state.image_scale || 100) / 100;
-		const xScaled = canvas.width * imageScale;
-		const yScaled = canvas.height * imageScale;
-		const xOffset = (canvas.width - xScaled) / 2;
-		const yOffset = (canvas.height - yScaled) / 2;
-		context.drawImage(image, xOffset, yOffset, xScaled, yScaled);
+		picture = await loadImage(source);
 	} catch (error: any) {
 		if (!(error instanceof Event)) console.error(error);
-		context.clearRect(0, 0, canvas.width, canvas.height);
 		showAlert = true;
 	}
+	const symbols: HTMLImageElement[] = [];
+	if (showOk) symbols.push(await loadImage("/ok.png"));
+	if (showAlert) symbols.push(await loadImage("/alert.png"));
 
-	// Draw text
-	if (state.show) {
-		const textSource = state.text_override || state.text;
-		const size = state.size * 2 * scale;
-		context.textAlign = "center";
-		context.font =
-			(state.style.includes("Bold") ? "bold " : "") + (state.style.includes("Italic") ? "italic " : "") + `${size}px "${state.family}", sans-serif`;
-		context.fillStyle = state.colour;
-		context.strokeStyle = state.stroke_colour;
-		context.lineWidth = state.stroke_size * scale;
-		context.textBaseline = "top";
-		const x = canvas.width / 2;
-		let y = canvas.height / 2 - size * textSource.split("\n").length * 0.5;
-		switch (state.alignment) {
-			case "top":
-				y = context.lineWidth;
-				break;
-			case "bottom":
-				y = canvas.height - size * textSource.split("\n").length - context.lineWidth;
-				break;
-		}
-		for (const [index, line] of Object.entries(textSource.split("\n"))) {
-			context.strokeText(line, x, y + size * parseInt(index));
-			context.fillText(line, x, y + size * parseInt(index));
-			if (state.underline) {
-				const width = context.measureText(line).width;
-				// Set to black for the outline, since it uses the same fill style info as the text colour.
-				context.fillStyle = "black";
-				context.fillRect(x - width / 2 - 3, y + size * parseInt(index) + size, width + 6, 9);
-				// Reset to the user's choice of text colour.
-				context.fillStyle = state.colour;
-				context.fillRect(x - width / 2, y + size * parseInt(index) + size + 4, width, 3);
-			}
-		}
-	}
+	// Only keys have displays that are fast enough. The width is different for infobars.
+	const animated = picture != undefined && width == height && isAnimated(state.image_override);
 
-	if (showOk) {
-		const okImage = document.createElement("img");
-		okImage.crossOrigin = "anonymous";
-		okImage.src = "/ok.png";
-		await new Promise((resolve) => {
-			okImage.onload = resolve;
-		});
-		context.drawImage(okImage, 0, 0, canvas.width, canvas.height);
-	}
+	// Everything on top of the picture is drawn on its own, as it stays the same in each frame of an animation.
+	const overlay = createCanvas(width, height);
+	const overlayContext = overlay.getContext("2d")!;
+	rotated(overlayContext, rotation, () => {
+		if (state.show) drawText(overlayContext, state);
+		for (const symbol of symbols) overlayContext.drawImage(symbol, 0, 0, width, height);
+	});
 
-	if (showAlert) {
-		const alertImage = document.createElement("img");
-		alertImage.crossOrigin = "anonymous";
-		alertImage.src = "/alert.png";
-		await new Promise((resolve) => {
-			alertImage.onload = resolve;
-		});
-		context.drawImage(alertImage, 0, 0, canvas.width, canvas.height);
-	}
+	const key = createCanvas(width, height);
+	const keyContext = key.getContext("2d")!;
+	rotated(keyContext, rotation, () => {
+		if (picture) drawPicture(keyContext, state, picture);
+	});
+	keyContext.drawImage(overlay, 0, 0);
 
 	// Make the image smaller while the button is pressed.
-	if (pressed) {
-		const smallCanvas = document.createElement("canvas");
-		smallCanvas.width = canvas.width;
-		smallCanvas.height = canvas.height;
-		const newContext = smallCanvas.getContext("2d");
-		const margin = 0.1;
-		if (newContext) {
-			newContext.drawImage(canvas, canvas.width * margin, canvas.height * margin, canvas.width * (1 - margin * 2), canvas.height * (1 - margin * 2));
-			context.resetTransform(); // rotate canvas back to original rotation
-			context.clearRect(0, 0, canvas.width, canvas.height);
-			context.drawImage(smallCanvas, 0, 0);
-		}
-	}
-
-	context.restore();
+	const margin = pressed ? 0.1 : 0;
+	const isPlaying = animated && !pressed && rotation % 360 == 0;
+	setBackdrop(canvas, isPlaying ? state : null, picture?.src);
+	context.clearRect(0, 0, width, height);
+	context.drawImage(isPlaying ? overlay : key, width * margin, height * margin, width * (1 - margin * 2), height * (1 - margin * 2));
 
 	// Timers must not be used here, as they are slowed down while the window is hidden.
 	if (active && slotContext) {
-		invoke("update_image", { context: slotContext, image: canvas.toDataURL("image/jpeg"), temporary: pressed || showOk || showAlert });
+		// Animations are played by the backend for the same reason. It shows the image until then.
+		const animation = animated
+			? {
+					source: state.image_override,
+					overlay: (state.show && (state.text_override || state.text)) || symbols.length ? overlay.toDataURL() : null,
+					background: state.background_colour,
+					scale: Math.max(10, state.image_scale || 100),
+					rotation,
+					pressed,
+				}
+			: null;
+		const image = isPlaying ? key : canvas;
+		invoke("update_image", { context: slotContext, image: image.toDataURL("image/jpeg"), animation, temporary: pressed || showOk || showAlert });
 	}
 }
 
-export async function resizeImage(source: string): Promise<string | undefined> {
+/** Prepares a picture that the user has chosen for a key. */
+export async function importImage(source: string, allowAnimation: boolean): Promise<string> {
+	if (allowAnimation && isAnimated(source)) {
+		try {
+			const animation = await invoke<string | null>("import_animation", { image: source });
+			if (animation) return animation;
+		} catch (error) {
+			console.error("Could not read the animation, so it is shown as a still picture", error);
+		}
+	}
+	return (await resizeImage(source)) ?? source;
+}
+
+async function resizeImage(source: string): Promise<string | undefined> {
 	const canvas = document.createElement("canvas");
 	canvas.width = 288;
 	canvas.height = 288;

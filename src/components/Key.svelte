@@ -14,7 +14,7 @@
 	import { describeInstance, isSameSlot, keyPanelMode, LOOK_TARGET, parseContext } from "$lib/keyPanel";
 	import { portal } from "$lib/portal";
 	import { copiedItem, inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
-	import { CanvasLock, renderImage } from "$lib/rendererHelper";
+	import { CanvasLock, clearCanvas, renderImage } from "$lib/rendererHelper";
 	import { settings } from "$lib/settings";
 
 	import { invoke } from "@tauri-apps/api/core";
@@ -178,8 +178,7 @@
 		if (!sl) {
 			const unlock = await lock.lock();
 			try {
-				const ctx = canvas?.getContext("2d");
-				if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+				if (canvas) clearCanvas(canvas);
 				if (active) await invoke("update_image", { context, image: null, temporary: false });
 			} finally {
 				unlock();

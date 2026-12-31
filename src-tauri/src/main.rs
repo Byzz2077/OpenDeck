@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod animations;
 mod application_watcher;
 mod assistant;
 mod device_sleep;
@@ -86,6 +87,7 @@ async fn main() {
 			frontend::restart,
 			frontend::get_devices,
 			frontend::read_image_file,
+			frontend::import_animation,
 			frontend::get_port_base,
 			frontend::get_categories,
 			frontend::get_localisations,
@@ -446,6 +448,7 @@ If you have already donated, thank you so much for your support!"#,
 	app.run(|app, event| {
 		if let tauri::RunEvent::Exit = event {
 			futures::executor::block_on(tokio::task::unconstrained(async {
+				animations::stop_all(None).await;
 				let device_ids = shared::DEVICES.iter().filter(|entry| !entry.id.starts_with("sd-")).map(|entry| entry.id.clone()).collect::<Vec<_>>();
 				for id in device_ids {
 					let _ = events::outbound::devices::clear_screen(id).await;

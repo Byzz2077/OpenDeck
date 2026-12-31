@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { ActionInstance } from "$lib/ActionInstance";
 
-	import { CanvasLock, renderImage } from "$lib/rendererHelper";
+	import { CanvasLock, clearCanvas, renderImage } from "$lib/rendererHelper";
 
 	/** Shows what a key looks like, without being connected to a device. */
 	export let instance: ActionInstance | null;
@@ -18,7 +18,7 @@
 			if (instance && state) {
 				await renderImage(canvas, null, state, instance.action.states[index]?.image ?? instance.action.icon, false, false, true, false, false, 0);
 			} else {
-				canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+				clearCanvas(canvas);
 			}
 		} finally {
 			unlock();

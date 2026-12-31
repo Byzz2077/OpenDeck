@@ -85,6 +85,7 @@ pub async fn deregister_device(uuid: &str, event: PayloadEvent<String>) -> Resul
 
 		drop(locks);
 
+		crate::animations::stop_all(Some(&event.payload)).await;
 		let _ = crate::events::outbound::devices::device_did_disconnect(&event.payload).await;
 		DEVICES.remove(&event.payload);
 		crate::device_sleep::deregister_device(&event.payload);
