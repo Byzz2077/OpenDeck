@@ -254,7 +254,12 @@ test("Animations never appear in another profile", { profiles: { Default: profil
 	}
 	for (const profile of ["Default", "Other", "Default"]) {
 		await app.click(profile);
-		await until(`${profile} is shown`, () => frames[profile].includes(deck.image(0)!));
+		// The app may still be opening profiles that were clicked before this one.
+		await until(`${profile} is shown and stays open`, async () => {
+			const start = deck.events.length;
+			await sleep(500);
+			return !deck.events.slice(start).some(({ event }) => event == "willAppear") && frames[profile].includes(deck.image(0)!);
+		});
 		const start = deck.events.length;
 		await sleep(1000);
 		const shown = images(app, 0, start);
