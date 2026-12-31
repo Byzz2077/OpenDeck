@@ -1,14 +1,16 @@
 use crate::device_sleep::is_device_sleeping;
 use crate::encoder_layouts::generate_encoder_image;
 use crate::events::inbound;
+use crate::outages::{Attempt, READ_DELAY, ReadFailures};
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use elgato_streamdeck::{
-	AsyncStreamDeck, DeviceStateUpdate,
+	AsyncStreamDeck, DeviceStateUpdate, StreamDeckError,
 	images::{ImageRect, convert_image_with_format_async},
 	info::{ImageRotation, Kind},
 };
@@ -27,45 +29,69 @@ fn extract_average_colour(img: &image::DynamicImage) -> (u8, u8, u8) {
 	((r_sum / count) as u8, (g_sum / count) as u8, (b_sum / count) as u8)
 }
 
-pub async fn update_image(context: &crate::shared::Context, image: Option<&str>) -> Result<(), anyhow::Error> {
-	if let Some(device) = ELGATO_DEVICES.read().await.get(&context.device) {
-		let kind = device.kind();
-		if !kind.is_visual() {
-			return Ok(());
-		}
-		let key_count = kind.key_count();
-		let is_touch_point = context.controller == "Keypad" && context.position >= key_count;
-
-		if let Some(image) = image {
-			let data = image.split_once(',').unwrap().1;
-			let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
-			if context.controller == "Encoder" {
-				let mut img = generate_encoder_image(context, &bytes).await?;
-				let Some(format) = device.kind().lcd_image_format() else {
-					return Err(anyhow::anyhow!("Failed to get LCD image format"));
-				};
-				img = match format.rotation {
-					ImageRotation::Rot0 => img,
-					ImageRotation::Rot90 => img.rotate90(),
-					ImageRotation::Rot180 => img.rotate180(),
-					ImageRotation::Rot270 => img.rotate270(),
-				};
-				device.write_lcd(context.position as u16 * 200, 0, &ImageRect::from_image_async(img)?).await?;
-			} else if context.controller == "Infobar" {
-				let img = image::load_from_memory(&bytes)?;
-				let Some(format) = device.kind().lcd_image_format() else {
-					return Err(anyhow::anyhow!("Failed to get LCD image format"));
-				};
-				let data = convert_image_with_format_async(format, img.resize_exact(248, 58, image::imageops::FilterType::Lanczos3))?;
-				device.write_lcd_fill(&data).await?;
-			} else if is_touch_point {
-				let (r, g, b) = extract_average_colour(&image::load_from_memory(&bytes)?);
-				device.set_touchpoint_color(context.position - key_count, r, g, b).await?;
-			} else {
-				device.set_button_image(context.position, image::load_from_memory(&bytes)?).await?;
+/// Keep track of whether something could be sent to a device. If not, it is sent again as soon as that is possible.
+fn check_sent(id: &str, result: Result<(), anyhow::Error>) -> Result<(), anyhow::Error> {
+	match result {
+		Err(error) if matches!(error.downcast_ref(), Some(StreamDeckError::HidError(_))) => {
+			// All keys notice it at the same time, but it is only handled once.
+			if let Some(delay) = crate::outages::start(id) {
+				log::warn!("Failed to send to {id}, trying again: {error}");
+				tokio::spawn(resend(id.to_owned(), delay));
 			}
-		} else if context.controller == "Encoder" {
-			let mut img = image::DynamicImage::new_rgb8(200, 100);
+			Ok(())
+		}
+		result => result,
+	}
+}
+
+/// Try to send the images that could not be sent, which the library has kept.
+async fn flush(id: &str) -> Attempt {
+	match ELGATO_DEVICES.read().await.get(id) {
+		Some(device) if device.flush().await.is_ok() => Attempt::Succeeded,
+		Some(_) => Attempt::Failed,
+		None => Attempt::Gone,
+	}
+}
+
+async fn resend(id: String, delay: Duration) {
+	let start = Instant::now();
+	if !crate::outages::wait_until_over(&id, delay, || flush(&id)).await {
+		return;
+	}
+	log::info!("{id} accepts images again after {} ms", start.elapsed().as_millis());
+
+	// Anything may have been lost or skipped in the meantime.
+	let brightness = if is_device_sleeping(&id) { 0 } else { crate::store::get_settings().value.brightness };
+	set_brightness(&id, brightness).await;
+	if let Err(error) = crate::events::frontend::profiles::show_selected_profile(&id).await {
+		log::warn!("Failed to show the images of {id} again: {error}");
+	}
+}
+
+pub async fn update_image(context: &crate::shared::Context, image: Option<&str>) -> Result<(), anyhow::Error> {
+	if crate::outages::is_out(&context.device) {
+		return Ok(());
+	}
+	let result = match ELGATO_DEVICES.read().await.get(&context.device) {
+		Some(device) => send_image(device, context, image).await,
+		None => Ok(()),
+	};
+	check_sent(&context.device, result)
+}
+
+async fn send_image(device: &AsyncStreamDeck, context: &crate::shared::Context, image: Option<&str>) -> Result<(), anyhow::Error> {
+	let kind = device.kind();
+	if !kind.is_visual() {
+		return Ok(());
+	}
+	let key_count = kind.key_count();
+	let is_touch_point = context.controller == "Keypad" && context.position >= key_count;
+
+	if let Some(image) = image {
+		let data = image.split_once(',').unwrap().1;
+		let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
+		if context.controller == "Encoder" {
+			let mut img = generate_encoder_image(context, &bytes).await?;
 			let Some(format) = device.kind().lcd_image_format() else {
 				return Err(anyhow::anyhow!("Failed to get LCD image format"));
 			};
@@ -77,18 +103,42 @@ pub async fn update_image(context: &crate::shared::Context, image: Option<&str>)
 			};
 			device.write_lcd(context.position as u16 * 200, 0, &ImageRect::from_image_async(img)?).await?;
 		} else if context.controller == "Infobar" {
+			let img = image::load_from_memory(&bytes)?;
 			let Some(format) = device.kind().lcd_image_format() else {
 				return Err(anyhow::anyhow!("Failed to get LCD image format"));
 			};
-			let data = convert_image_with_format_async(format, image::DynamicImage::new_rgb8(248, 58))?;
+			let data = convert_image_with_format_async(format, img.resize_exact(248, 58, image::imageops::FilterType::Lanczos3))?;
 			device.write_lcd_fill(&data).await?;
 		} else if is_touch_point {
-			device.set_touchpoint_color(context.position - key_count, 0, 0, 0).await?;
+			let (r, g, b) = extract_average_colour(&image::load_from_memory(&bytes)?);
+			device.set_touchpoint_color(context.position - key_count, r, g, b).await?;
 		} else {
-			device.clear_button_image(context.position).await?;
+			device.set_button_image(context.position, image::load_from_memory(&bytes)?).await?;
 		}
-		device.flush().await?;
+	} else if context.controller == "Encoder" {
+		let mut img = image::DynamicImage::new_rgb8(200, 100);
+		let Some(format) = device.kind().lcd_image_format() else {
+			return Err(anyhow::anyhow!("Failed to get LCD image format"));
+		};
+		img = match format.rotation {
+			ImageRotation::Rot0 => img,
+			ImageRotation::Rot90 => img.rotate90(),
+			ImageRotation::Rot180 => img.rotate180(),
+			ImageRotation::Rot270 => img.rotate270(),
+		};
+		device.write_lcd(context.position as u16 * 200, 0, &ImageRect::from_image_async(img)?).await?;
+	} else if context.controller == "Infobar" {
+		let Some(format) = device.kind().lcd_image_format() else {
+			return Err(anyhow::anyhow!("Failed to get LCD image format"));
+		};
+		let data = convert_image_with_format_async(format, image::DynamicImage::new_rgb8(248, 58))?;
+		device.write_lcd_fill(&data).await?;
+	} else if is_touch_point {
+		device.set_touchpoint_color(context.position - key_count, 0, 0, 0).await?;
+	} else {
+		device.clear_button_image(context.position).await?;
 	}
+	device.flush().await?;
 	Ok(())
 }
 
@@ -100,12 +150,19 @@ pub async fn key_size(id: &str) -> Option<u32> {
 
 /// Show an image on a key without encoding it for anything else first.
 pub async fn update_key(context: &crate::shared::Context, image: image::DynamicImage) -> Result<(), anyhow::Error> {
-	if let Some(device) = ELGATO_DEVICES.read().await.get(&context.device)
-		&& device.kind().is_visual()
-	{
-		device.set_button_image(context.position, image).await?;
-		device.flush().await?;
+	if crate::outages::is_out(&context.device) {
+		return Ok(());
 	}
+	let result = match ELGATO_DEVICES.read().await.get(&context.device) {
+		Some(device) if device.kind().is_visual() => send_key(device, context.position, image).await,
+		_ => Ok(()),
+	};
+	check_sent(&context.device, result)
+}
+
+async fn send_key(device: &AsyncStreamDeck, position: u8, image: image::DynamicImage) -> Result<(), anyhow::Error> {
+	device.set_button_image(position, image).await?;
+	device.flush().await?;
 	Ok(())
 }
 
@@ -221,10 +278,21 @@ async fn init(device: AsyncStreamDeck, device_id: String) {
 			hold,
 		},
 	};
+	let mut failures = ReadFailures::default();
 	loop {
 		let updates = match reader.read(100.0).await {
 			Ok(updates) => updates,
-			Err(_) => break,
+			Err(error) => {
+				if failures.add(Instant::now()) {
+					log::info!("{device_id} was unplugged");
+					break;
+				}
+				if failures.is_first() {
+					log::warn!("Failed to read from {device_id}, trying again: {error}");
+				}
+				tokio::time::sleep(READ_DELAY).await;
+				continue;
+			}
 		};
 		for update in updates {
 			match match update {
@@ -298,7 +366,13 @@ pub async fn initialise_devices() {
 		}
 		match elgato_streamdeck::AsyncStreamDeck::connect(&hid, kind, &serial) {
 			Ok(device) => {
-				tokio::spawn(init(device, device_id));
+				// Windows aborts a transfer when the thread that has started it ends. One that waits for input can take hours, and the
+				// threads of the runtime do not last that long.
+				let runtime = tokio::runtime::Handle::current();
+				let thread = std::thread::Builder::new().name("device".to_owned()).spawn(move || runtime.block_on(init(device, device_id)));
+				if let Err(error) = thread {
+					log::warn!("Failed to start reading from Elgato device: {error}");
+				}
 			}
 			Err(error) => log::warn!("Failed to connect to Elgato device: {error}"),
 		}

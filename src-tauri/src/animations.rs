@@ -28,6 +28,8 @@ use tokio::sync::Mutex;
 const MAX_LAG: Duration = Duration::from_millis(500);
 /// How often an animation checks whether its device is still asleep.
 const SLEEP_INTERVAL: Duration = Duration::from_millis(250);
+/// How long to wait after a frame could not be sent.
+const RETRY_INTERVAL: Duration = Duration::from_millis(100);
 /// How often it is logged that frames were skipped.
 const REPORT_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -178,7 +180,8 @@ pub async fn show(context: Context, image: Option<String>, animation: Option<Ani
 	});
 	let (thread_context, thread_slot, runtime) = (context.clone(), slot_lock.clone(), Handle::current());
 	let thread = std::thread::Builder::new().name("animation".to_owned()).spawn(move || {
-		if let Err(error) = play(&thread_context, &thread_slot, generation, &animation.source, &runtime) {
+		let send = |frame| runtime.block_on(send_frame(&thread_context, frame));
+		if let Err(error) = play(&thread_context, &thread_slot, generation, &animation.source, send) {
 			log::warn!("Failed to play an animated picture: {error}");
 		}
 	});
@@ -188,13 +191,14 @@ pub async fn show(context: Context, image: Option<String>, animation: Option<Ani
 	send_image(&context, image).await
 }
 
-fn play(context: &Context, slot: &Mutex<Slot>, generation: u64, source: &str, runtime: &Handle) -> Result<()> {
+fn play(context: &Context, slot: &Mutex<Slot>, generation: u64, source: &str, send: impl Fn(RgbaImage) -> Result<()>) -> Result<()> {
 	let Some(mut reader) = Reader::open(source)? else { return Ok(()) };
 	let first_delay = reader.advance()?;
 	let mut opened = Some(reader);
 
 	let mut clock = Clock { next: Instant::now() };
 	let (mut shown, mut skipped, mut reported) = (0, 0, Instant::now());
+	let mut is_failing = false;
 	loop {
 		let is_asleep = crate::device_sleep::is_device_sleeping(&context.device);
 		{
@@ -210,17 +214,20 @@ fn play(context: &Context, slot: &Mutex<Slot>, generation: u64, source: &str, ru
 				skipped += clock.advance(Instant::now(), || reader.advance())?;
 			}
 			// Nobody can see the keys of a sleeping device.
-			if !is_asleep
-				&& let Some(reader) = &player.reader
-				&& let Err(error) = runtime.block_on(send_frame(context, player.look.draw(&reader.frame)))
-			{
-				slot.stop();
-				return Err(error);
+			if !is_asleep && let Some(reader) = &player.reader {
+				let result = send(player.look.draw(&reader.frame));
+				// The animation goes on in any case. It is stopped if the device is unplugged.
+				if let Err(error) = &result
+					&& !is_failing
+				{
+					log::warn!("Failed to send a frame of an animated picture, trying again: {error}");
+				}
+				is_failing = result.is_err();
 			}
 		}
 
-		if is_asleep {
-			std::thread::sleep(SLEEP_INTERVAL);
+		if is_asleep || is_failing {
+			std::thread::sleep(if is_asleep { SLEEP_INTERVAL } else { RETRY_INTERVAL });
 			clock.next = Instant::now();
 			continue;
 		}
@@ -324,6 +331,47 @@ mod tests {
 		let later = start + Duration::from_secs(3600);
 		assert_eq!(clock.advance(later, || Ok(FRAME)).unwrap(), 0);
 		assert_eq!(clock.next, later + FRAME);
+	}
+
+	#[test]
+	fn animations_go_on_after_frames_could_not_be_sent() {
+		use base64::Engine;
+		use std::sync::mpsc::channel;
+		let context = Context {
+			device: "no-device".to_owned(),
+			profile: "Default".to_owned(),
+			controller: "Keypad".to_owned(),
+			position: 0,
+		};
+		let source = format!("data:image/gif;base64,{}", base64::engine::general_purpose::STANDARD.encode(gif(8, 8, &[(RED, 30), (BLUE, 30)])));
+		let description = serde_json::json!({ "source": source, "overlay": null, "background": "#000000", "scale": 100, "rotation": 0, "pressed": false });
+		let look = Look::new(&serde_json::from_value(description).unwrap(), 96).unwrap();
+		let slot = Arc::new(Mutex::new(Slot::default()));
+		slot.blocking_lock().player = Some(Player {
+			source: source.clone(),
+			look,
+			reader: None,
+		});
+
+		let (sender, frames) = channel();
+		let thread_slot = slot.clone();
+		let thread = std::thread::spawn(move || {
+			let attempts = std::cell::Cell::new(0);
+			play(&context, &thread_slot, 0, &source, |frame| {
+				attempts.set(attempts.get() + 1);
+				// It works at first, fails a few times in a row, and works again.
+				if (4..8).contains(&attempts.get()) {
+					bail!("the transfer was aborted");
+				}
+				Ok(sender.send(frame.get_pixel(50, 50).0)?)
+			})
+		});
+		let shown = (0..20).map(|_| frames.recv_timeout(Duration::from_secs(5)).expect("the animation has stopped")).collect::<Vec<_>>();
+		assert!(shown[10..].windows(2).all(|pair| pair[0] != pair[1]), "it does not move: {shown:?}");
+
+		// It still ends once the key shows something else.
+		slot.blocking_lock().stop();
+		thread.join().unwrap().unwrap();
 	}
 
 	/// Sending works from the thread of an animation, although the device library expects to be called by the async runtime.
