@@ -5,6 +5,7 @@
 	import Pencil from "phosphor-svelte/lib/Pencil";
 	import Trash from "phosphor-svelte/lib/Trash";
 	import FontField from "./FontField.svelte";
+	import PictureFrame from "./PictureFrame.svelte";
 	import Switch from "./Switch.svelte";
 
 	import { t } from "$lib/i18n";
@@ -58,10 +59,6 @@
 
 	let fileInput: HTMLInputElement;
 
-	function adjustImageScale(delta: number) {
-		edit({ image_scale: Math.max(10, Math.min(200, (state.image_scale || 100) + delta)) });
-	}
-
 	// Converting a long animation takes a while.
 	let preparing = false;
 
@@ -76,7 +73,8 @@
 			const mayMove = !wide && /^data:image\/(gif|webp|a?png);/.test(image);
 			if (mayMove && (await invoke<boolean>("set_animated_picture", { ...target, image }))) return;
 			const resized = (await resizeImage(image)) ?? image;
-			if (instance.context == target.context && instance.states[target.index]) edit({ image_override: resized }, target.index);
+			if (instance.context == target.context && instance.states[target.index])
+				edit({ image_override: resized, image_scale: 100, image_x: 0, image_y: 0 }, target.index);
 		} catch (error: any) {
 			message(String(error?.message ?? error), { title: $t("instance_editor.image.failed"), buttons: { ok: $t("dialog.ok") } });
 		} finally {
@@ -244,29 +242,18 @@
 
 	{#if $keyPanelMode == "picture"}
 		<div class="flex flex-col grow gap-3 pb-2 panel-scroll">
+			<PictureFrame
+				{state}
+				{wide}
+				fallback={instance.action.states[index]?.image ?? instance.action.icon}
+				on:move={({ detail }) => (instance.states[index] = { ...state, ...detail })}
+				on:done={() => edit({})}
+			/>
 			<div class="grid grid-cols-2 gap-2">
 				<button class="popup-button" disabled={preparing} on:click={() => fileInput.click()}>{$t("instance_editor.image.choose")}</button>
 				<button class="popup-button" disabled={preparing} on:click={resetImage}>{$t("instance_editor.image.default")}</button>
 			</div>
 			<p class="text-sm text-neutral-400">{$t("instance_editor.image.hint")}</p>
-			<div class="flex flex-row items-center justify-between gap-3">
-				<span class="text-neutral-400">{$t("instance_editor.image.scale")}</span>
-				<div class="flex flex-row items-center w-40 p-1 bg-neutral-700 rounded-2xl">
-					<button
-						on:click={() => adjustImageScale(-10)}
-						class="w-10 h-9 text-lg hover:bg-neutral-600 transition-colors rounded-xl"
-						title={$t("instance_editor.image.scale.decrease")}
-						aria-label={$t("instance_editor.image.scale.decrease")}>−</button
-					>
-					<span class="grow text-center font-medium tabular-nums">{state.image_scale || 100}%</span>
-					<button
-						on:click={() => adjustImageScale(10)}
-						class="w-10 h-9 text-lg hover:bg-neutral-600 transition-colors rounded-xl"
-						title={$t("instance_editor.image.scale.increase")}
-						aria-label={$t("instance_editor.image.scale.increase")}>+</button
-					>
-				</div>
-			</div>
 			<label class="flex flex-row items-center justify-between h-9 text-neutral-400 cursor-pointer">
 				{$t("instance_editor.background")}
 				<input

@@ -371,7 +371,7 @@ fn is_same(a: &Option<ActionInstance>, b: &Option<ActionInstance>) -> bool {
 	};
 	let look = |state: &crate::shared::ActionState| {
 		(
-			state.image_scale,
+			(state.image_scale, state.image_x, state.image_y),
 			state.background_colour.clone(),
 			state.text_override.clone().unwrap_or_default(),
 			state.show,
