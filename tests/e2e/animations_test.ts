@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type App, DEVICE, ECHO, OPEN_URL, savedInstance, sleep, test, until } from "./harness.ts";
+import { type App, DEVICE, ECHO, OPEN_URL, savedInstance, sleep, svg, test, until } from "./harness.ts";
 
 const profiles = {
 	Default: { 0: savedInstance("Keypad.0", ECHO), 1: savedInstance("Keypad.1", ECHO) },
@@ -130,6 +130,81 @@ test("Animated pictures can be replaced by still ones", { profiles }, async (app
 	assert.equal(deck.image(0), before);
 });
 
+/** The colour of a key at a position, which is given as parts of its size. */
+const colourAt = (app: App, image: string, x: number, y: number): Promise<number[]> =>
+	app.script(
+		`const [source, x, y] = arguments;
+		const image = new Image();
+		image.src = source;
+		return image.decode().then(() => {
+			const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+			const context = canvas.getContext("2d");
+			context.drawImage(image, 0, 0);
+			return [...context.getImageData(x * image.width, y * image.height, 1, 1).data.slice(0, 3)];
+		});`,
+		image,
+		x,
+		y,
+	);
+
+test("Overlays of plugins are drawn on top of pictures that the user has chosen", { profiles }, async (app) => {
+	const { deck } = app;
+	const [{ context }] = await until("the plugin knows about the key", () => deck.received("willAppear", "Default.Keypad.0").slice(0, 1));
+	const url = (image: string) => `data:image/svg+xml;base64,${btoa(image)}`;
+	const badge = (colour: string) =>
+		url(`<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144"><rect x="96" width="48" height="48" fill="${colour}"/></svg>`);
+	const isColour = async (image: string | null | undefined, x: number, y: number, expected: number[]) =>
+		image != null && (await colourAt(app, image, x, y)).every((channel, i) => Math.abs(channel - expected[i]) < 40);
+	const [yellow, green, purple, white] = [
+		[255, 255, 0],
+		[0, 255, 0],
+		[128, 0, 128],
+		[255, 255, 255],
+	];
+	await app.selectKey(0);
+
+	// The image of the plugin is complete without it.
+	deck.send("setImage", { image: url(svg("purple")), overlay: badge("yellow") }, context);
+	await until("the image is shown", () => isColour(deck.image(0), 0.2, 0.2, purple));
+	assert.ok(await isColour(deck.image(0), 0.85, 0.15, purple));
+
+	await choosePicture(
+		app,
+		"white.png",
+		"image/png",
+		await app.script(
+			`const canvas = Object.assign(document.createElement("canvas"), { width: 9, height: 9 });
+		const context = canvas.getContext("2d");
+		context.fillStyle = "white";
+		context.fillRect(0, 0, 9, 9);
+		return canvas.toDataURL().split(",")[1];`,
+		),
+	);
+	await until("the picture is shown", () => isColour(deck.image(0), 0.2, 0.2, white));
+	assert.ok(await isColour(deck.image(0), 0.85, 0.15, yellow));
+
+	await choosePicture(app, "blinking.gif", "image/gif", blinking(100));
+	for (const frame of await plays(app, 0)) assert.ok(await isColour(frame, 0.85, 0.15, yellow));
+	deck.send("setImage", { image: url(svg("purple")), overlay: badge("lime") }, context);
+	await until("the overlay changes", async () => {
+		for (const frame of await plays(app, 0)) if (!(await isColour(frame, 0.85, 0.15, green))) return false;
+		return true;
+	});
+
+	deck.send("setImage", { image: url(svg("purple")) }, context);
+	await until("the overlay is removed", async () => {
+		for (const frame of await plays(app, 0)) if (await isColour(frame, 0.85, 0.15, green)) return false;
+		return true;
+	});
+
+	await app.setTitle("Saved");
+	const saved = await until("the title is saved", () => {
+		const [state] = app.read(`profiles/${DEVICE}/Default.json`).keys[0].states;
+		return state.text_override == "Saved" && state;
+	});
+	assert.ok(!("image_overlay" in saved));
+});
+
 test("Animations are played at their speed without leaving out frames", { profiles }, async (app) => {
 	const { deck } = app;
 	await until("the key has an image", () => deck.image(0));
@@ -179,7 +254,12 @@ test("Animations never appear in another profile", { profiles: { Default: profil
 	}
 	for (const profile of ["Default", "Other", "Default"]) {
 		await app.click(profile);
-		await until(`${profile} is shown`, () => frames[profile].includes(deck.image(0)!));
+		// The app may still be opening profiles that were clicked before this one.
+		await until(`${profile} is shown and stays open`, async () => {
+			const start = deck.events.length;
+			await sleep(500);
+			return !deck.events.slice(start).some(({ event }) => event == "willAppear") && frames[profile].includes(deck.image(0)!);
+		});
 		const start = deck.events.length;
 		await sleep(1000);
 		const shown = images(app, 0, start);

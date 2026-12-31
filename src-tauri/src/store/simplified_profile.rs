@@ -136,6 +136,7 @@ impl From<ActionInstance> for DiskActionInstance {
 				normalise_image(index, image, "-user");
 			}
 			normalise_image(index, &mut state.image, "");
+			state.image_overlay = None;
 		}
 		for state in value.action.states.iter_mut() {
 			state.image = normalise_path(&state.image);
