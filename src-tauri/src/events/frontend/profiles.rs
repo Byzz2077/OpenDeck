@@ -98,6 +98,17 @@ pub async fn set_selected_profile(device: String, id: String) -> Result<(), Erro
 	Ok(())
 }
 
+/// Send the images of the profile that is open on a device to it once more.
+pub async fn show_selected_profile(device: &str) -> Result<(), anyhow::Error> {
+	let mut locks = acquire_locks_mut().await;
+	let selected = locks.device_stores.get_selected_profile(device)?;
+	let info = DEVICES.get(device).map(|info| info.clone()).ok_or_else(|| anyhow::anyhow!("device {device} not found"))?;
+	let profile = locks.profile_stores.get_profile_store(&info, &selected)?.value.clone();
+	drop(locks);
+	super::instances::show_latest_images(&profile, device).await;
+	Ok(())
+}
+
 #[command]
 pub async fn delete_profile(device: String, profile: String) {
 	let mut profile_stores = PROFILE_STORES.write().await;

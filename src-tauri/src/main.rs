@@ -10,6 +10,7 @@ mod elgato;
 mod encoder_layouts;
 mod events;
 mod key_drawing;
+mod outages;
 mod pictures;
 mod plugins;
 mod power_events;
