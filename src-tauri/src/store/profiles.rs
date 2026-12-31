@@ -181,6 +181,7 @@ impl ProfileStores {
 			}
 
 			if !retain {
+				crate::animations::close_files(&old_images_path).await;
 				crate::pictures::move_directory(&old_images_path, &new_images_path)?;
 
 				// Clean up empty old images directory

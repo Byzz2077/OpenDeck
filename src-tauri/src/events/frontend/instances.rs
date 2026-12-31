@@ -1,7 +1,7 @@
 use super::Error;
 
-use crate::animations::Animation;
 use crate::assistant::drafts::note_user_edit;
+use crate::key_drawing::Animation;
 use crate::pictures;
 use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context};
 use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_profile, save_profile_now};
