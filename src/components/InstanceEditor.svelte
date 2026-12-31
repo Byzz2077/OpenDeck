@@ -9,10 +9,11 @@
 
 	import { t } from "$lib/i18n";
 	import { keyPanelMode, type KeyPanelMode } from "$lib/keyPanel";
-	import { CanvasLock, importImage, renderImage } from "$lib/rendererHelper";
+	import { CanvasLock, renderImage, resizeImage } from "$lib/rendererHelper";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { getCurrentWebview } from "@tauri-apps/api/webview";
+	import { message } from "@tauri-apps/plugin-dialog";
 	import { createEventDispatcher, onMount } from "svelte";
 
 	export let instance: ActionInstance;
@@ -20,6 +21,8 @@
 
 	const dispatch = createEventDispatcher<{ remove: void }>();
 
+	/** The same limit is used for files that are dropped on Linux. */
+	const MAX_IMAGE_SIZE = 100 * 1024 * 1024;
 	const ALIGNMENTS = ["top", "middle", "bottom"] as const;
 	const TEXT_COLOURS = ["#FFFFFF", "#FFD84A", "#FF9EC4", "#7CC8FF", "#7FE0B8", "#FF9A94", "#000000"];
 
@@ -31,9 +34,9 @@
 	$: wide = instance.context.split(".").at(-3) == "Infobar";
 
 	// Plugins change the state as well, so it is only sent to the backend when it is edited here.
-	function edit(changes: Partial<ActionState>) {
-		instance.states[index] = { ...instance.states[index], ...changes };
-		invoke("set_state", { context: instance.context, index, state: instance.states[index] });
+	function edit(changes: Partial<ActionState>, i: number = index) {
+		instance.states[i] = { ...instance.states[i], ...changes };
+		invoke("set_state", { context: instance.context, index: i, state: instance.states[i] });
 	}
 
 	function setTitle(title: string) {
@@ -59,25 +62,43 @@
 		edit({ image_scale: Math.max(10, Math.min(200, (state.image_scale || 100) + delta)) });
 	}
 
-	async function setImage(dataUrl: string) {
-		edit({ image_override: await importImage(dataUrl, !wide) });
+	// Converting a long animation takes a while.
+	let preparing = false;
+
+	async function setImage(read: () => Promise<string>) {
+		if (preparing) return;
+		preparing = true;
+		// Another state or key may be selected in the meantime.
+		const target = { context: instance.context, index };
+		try {
+			const image = await read();
+			// Only keys have displays that are fast enough. The animation is written by the backend, as it can be large.
+			const mayMove = !wide && /^data:image\/(gif|webp|a?png);/.test(image);
+			if (mayMove && (await invoke<boolean>("set_animated_picture", { ...target, image }))) return;
+			const resized = (await resizeImage(image)) ?? image;
+			if (instance.context == target.context && instance.states[target.index]) edit({ image_override: resized }, target.index);
+		} catch (error: any) {
+			message(String(error?.message ?? error), { title: $t("instance_editor.image.failed"), buttons: { ok: $t("dialog.ok") } });
+		} finally {
+			preparing = false;
+		}
 	}
 
 	function setImageFromFile(file: File | undefined) {
 		if (!file?.type.startsWith("image/")) return;
-		const reader = new FileReader();
-		reader.onload = () => {
-			if (typeof reader.result == "string") setImage(reader.result);
-		};
-		reader.readAsDataURL(file);
+		setImage(() => {
+			if (file.size > MAX_IMAGE_SIZE) throw new Error($t("instance_editor.image.too_large", { size: MAX_IMAGE_SIZE / 1024 / 1024 }));
+			return new Promise((resolve, reject) => {
+				const reader = new FileReader();
+				reader.onload = () => resolve(reader.result as string);
+				reader.onerror = () => reject(reader.error);
+				reader.readAsDataURL(file);
+			});
+		});
 	}
 
-	async function setImageFromPath(path: string) {
-		try {
-			await setImage(await invoke<string>("read_image_file", { path }));
-		} catch (error) {
-			console.error("Could not read the dropped image", error);
-		}
+	function setImageFromPath(path: string) {
+		setImage(() => invoke<string>("read_image_file", { path }));
 	}
 
 	function setImageFromColour(colour: string) {
@@ -164,6 +185,11 @@
 			{:else}
 				<canvas bind:this={canvas} class="block w-full h-full" width={240} height={240} />
 			{/if}
+			{#if preparing}
+				<span class="absolute inset-0 grid place-items-center bg-black/60" role="status" aria-label={$t("instance_editor.image.preparing")}>
+					<span class="w-8 h-8 border-4 border-neutral-500 border-t-neutral-200 rounded-full animate-spin"></span>
+				</span>
+			{/if}
 			<span class="absolute right-2 bottom-2 grid place-items-center w-7 h-7 bg-neutral-200 text-neutral-800 rounded-full" aria-hidden="true">
 				<Pencil size="15" weight="bold" />
 			</span>
@@ -219,8 +245,8 @@
 	{#if $keyPanelMode == "picture"}
 		<div class="flex flex-col grow gap-3 pb-2 panel-scroll">
 			<div class="grid grid-cols-2 gap-2">
-				<button class="popup-button" on:click={() => fileInput.click()}>{$t("instance_editor.image.choose")}</button>
-				<button class="popup-button" on:click={resetImage}>{$t("instance_editor.image.default")}</button>
+				<button class="popup-button" disabled={preparing} on:click={() => fileInput.click()}>{$t("instance_editor.image.choose")}</button>
+				<button class="popup-button" disabled={preparing} on:click={resetImage}>{$t("instance_editor.image.default")}</button>
 			</div>
 			<p class="text-sm text-neutral-400">{$t("instance_editor.image.hint")}</p>
 			<div class="flex flex-row items-center justify-between gap-3">

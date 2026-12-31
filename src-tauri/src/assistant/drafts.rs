@@ -3,12 +3,13 @@
 //! A draft holds a copy of every profile it changes. The copies are stored as profiles with a reserved ID, so that they can be
 //! opened, tried and edited like any other. Accepting a draft copies its edited slots to the profiles they were made for.
 
+use crate::pictures;
 use crate::shared::{ActionContext, ActionInstance, Context, DEVICES, DeviceInfo, config_dir};
 use crate::store::profiles::{LocksMut, PROFILE_STORES, acquire_locks, acquire_locks_mut, get_device_profiles, get_slot, get_slot_mut, is_hidden_profile, save_profile};
 use crate::store::{NotProfile, Store};
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use anyhow::{Result, anyhow, bail};
@@ -262,7 +263,8 @@ pub async fn open_profile(draft: &Draft, target: &str) -> Result<DraftProfile> {
 		locks.profile_stores.get_profile_store_mut(&device, &profile.id).await?;
 	} else {
 		// The file is copied, so it has to be up to date.
-		locks.profile_stores.get_profile_store_mut(&device, target).await?.save()?;
+		locks.profile_stores.get_profile_store_mut(&device, target).await?;
+		save_profile(&device.id, target, &mut locks).await?;
 		locks.profile_stores.rename_profile(&device, target, &profile.id, true).await?;
 	}
 	drop(locks);
@@ -271,37 +273,10 @@ pub async fn open_profile(draft: &Draft, target: &str) -> Result<DraftProfile> {
 	Ok(profile)
 }
 
-fn images_dir(context: &ActionContext) -> PathBuf {
-	config_dir()
-		.join("images")
-		.join(&context.device)
-		.join(&context.profile)
-		.join(format!("{}.{}.{}", context.controller, context.position, context.index))
-}
-
 /// Change the context of an instance, and copy the images that belong to it.
 fn relocate(instance: &mut ActionInstance, destination: &Context) {
-	let old_dir = images_dir(&instance.context);
-	instance.context = ActionContext::from_context(destination.clone(), instance.context.index);
-	let new_dir = images_dir(&instance.context);
-
-	if old_dir != new_dir {
-		if old_dir.exists()
-			&& let Err(error) = crate::shared::copy_dir(&old_dir, &new_dir)
-		{
-			log::warn!("Failed to copy images: {error}");
-		}
-		let relocate_image = |image: &mut String| {
-			if let Ok(file) = Path::new(&*image).strip_prefix(&old_dir) {
-				*image = new_dir.join(file).to_string_lossy().into_owned();
-			}
-		};
-		for state in &mut instance.states {
-			relocate_image(&mut state.image);
-			state.image_override.as_mut().map(relocate_image);
-		}
-	}
-
+	let index = instance.context.index;
+	pictures::relocate(instance, ActionContext::from_context(destination.clone(), index));
 	for child in instance.children.iter_mut().flatten() {
 		relocate(child, destination);
 	}
@@ -328,16 +303,20 @@ pub async fn put_instance(context: &Context, instance: Option<ActionInstance>, l
 		}
 	}
 
-	save_profile(&context.device, &context.profile, locks).await
+	save_profile(&context.device, &context.profile, locks).await?;
+	if let Some(instance) = get_slot_mut(context, locks).await? {
+		pictures::remove_unused(instance);
+	}
+	Ok(())
 }
 
 /// Copy a slot to another profile, in place of what is there.
 pub async fn copy_slot(source: &Context, destination: &Context, locks: &mut LocksMut<'_>) -> Result<()> {
 	let mut instance = get_slot_mut(source, locks).await?.clone();
 	if let Some(old) = get_slot_mut(destination, locks).await? {
-		let _ = std::fs::remove_dir_all(images_dir(&old.context));
+		let _ = std::fs::remove_dir_all(pictures::directory(&old.context));
 		for child in old.children.iter().flatten() {
-			let _ = std::fs::remove_dir_all(images_dir(&child.context));
+			let _ = std::fs::remove_dir_all(pictures::directory(&child.context));
 		}
 	}
 	if let Some(instance) = &mut instance {
@@ -346,23 +325,25 @@ pub async fn copy_slot(source: &Context, destination: &Context, locks: &mut Lock
 	put_instance(destination, instance, locks).await
 }
 
-/// Prepare a copy of an instance for another slot. Its images are read now, as their files may be replaced before it is used.
+/// Prepare a copy of an instance for another slot. Its images are copied now, as their files may be replaced before it is used.
 pub fn detach(instance: &mut ActionInstance, destination: &Context) {
-	let images_dir = images_dir(&instance.context);
-	let read_image = |image: &mut String| {
-		if Path::new(&*image).starts_with(&images_dir)
-			&& let Ok(data) = crate::events::frontend::image_data_url(Path::new(&*image))
-		{
-			*image = data;
-		}
-	};
+	pictures::detach(instance);
+	change_context(instance, destination);
+}
+
+fn change_context(instance: &mut ActionInstance, destination: &Context) {
+	let images_dir = pictures::directory(&instance.context);
 	for state in &mut instance.states {
-		read_image(&mut state.image);
-		state.image_override.as_mut().map(read_image);
+		// Plugins set these again, so they do not need a file of their own until then.
+		if Path::new(&state.image).starts_with(&images_dir)
+			&& let Ok(data) = crate::events::frontend::image_data_url(Path::new(&state.image))
+		{
+			state.image = data;
+		}
 	}
 	instance.context = ActionContext::from_context(destination.clone(), instance.context.index);
 	for child in instance.children.iter_mut().flatten() {
-		detach(child, destination);
+		change_context(child, destination);
 	}
 }
 
@@ -385,7 +366,7 @@ fn is_same(a: &Option<ActionInstance>, b: &Option<ActionInstance>) -> bool {
 		_ => return false,
 	};
 	let same_image = |a: &Option<String>, b: &Option<String>| match (a, b) {
-		(Some(a), Some(b)) => a == b || image_contents(a) == image_contents(b),
+		(Some(a), Some(b)) => a == b || pictures::is_same_file(a, b) || image_contents(a) == image_contents(b),
 		(a, b) => a == b,
 	};
 	let look = |state: &crate::shared::ActionState| {

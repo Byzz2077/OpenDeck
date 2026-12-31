@@ -61,7 +61,7 @@ impl DiskActionContext {
 }
 
 /// Get the file extension for a data URL from its MIME subtype, e.g. `png` for `data:image/png;base64,...` and `svg` for `data:image/svg+xml,...`.
-fn data_url_extension(url: &str) -> Option<&str> {
+pub fn data_url_extension(url: &str) -> Option<&str> {
 	let (_, subtype) = url.strip_prefix("data:")?.split_once(',')?.0.split_once('/')?;
 	subtype
 		.split([';', '+'])
@@ -118,7 +118,7 @@ impl From<ActionInstance> for DiskActionInstance {
 				};
 
 				let filename = format!("{}{}.{}", index, suffix, extension);
-				if fs::create_dir_all(&image_dir).is_err() || fs::write(image_dir.join(&filename), data).is_err() {
+				if fs::create_dir_all(&image_dir).is_err() || crate::pictures::write_if_changed(&image_dir.join(&filename), &data).is_err() {
 					return;
 				};
 				*image = filename;

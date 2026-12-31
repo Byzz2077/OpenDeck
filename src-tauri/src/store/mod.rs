@@ -1,6 +1,8 @@
 pub mod profiles;
 mod simplified_profile;
 
+pub use simplified_profile::data_url_extension;
+
 use crate::shared::is_flatpak;
 
 use std::fs;

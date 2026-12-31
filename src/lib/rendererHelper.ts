@@ -8,7 +8,8 @@ import { invoke } from "@tauri-apps/api/core";
 export function getImage(image: string | undefined, fallback: string | undefined): string {
 	if (!image) return fallback ? getImage(fallback, undefined) : "/alert.png";
 	if (image.startsWith("opendeck/")) return image.replace("opendeck", "");
-	if (!image.startsWith("data:")) return getWebserverUrl(image);
+	// Animations are stored with a still picture next to them, which is used wherever they are not played.
+	if (!image.startsWith("data:")) return getWebserverUrl(isStoredAnimation(image) ? image.replace(/\.webp$/, ".png") : image);
 	const svgxmlre = /^data:image\/svg\+xml(?!.*?;base64.*?)(?:;[\w=-]*)*,(.+)/;
 	const base64re = /^data:image\/(apng|avif|gif|jpeg|png|svg\+xml|webp|bmp|x-icon|tiff);base64,([A-Za-z0-9+/]+={0,2})?/;
 	if (svgxmlre.test(image)) {
@@ -27,6 +28,10 @@ export function getImage(image: string | undefined, fallback: string | undefined
 		else image = exec[0];
 	}
 	return image;
+}
+
+function isStoredAnimation(image: string): boolean {
+	return /\d+-animation-[0-9a-f]+\.webp$/.test(image);
 }
 
 export class CanvasLock {
@@ -194,7 +199,8 @@ export async function renderImage(
 	// Make the image smaller while the button is pressed.
 	const margin = pressed ? 0.1 : 0;
 	const isPlaying = animated && !pressed && rotation % 360 == 0;
-	setBackdrop(canvas, isPlaying ? state : null, picture?.src);
+	const playable = animated && isStoredAnimation(state.image_override!) ? encodeURI(getWebserverUrl(state.image_override!)) : picture?.src;
+	setBackdrop(canvas, isPlaying ? state : null, playable);
 	context.clearRect(0, 0, width, height);
 	context.drawImage(isPlaying ? overlay : key, width * margin, height * margin, width * (1 - margin * 2), height * (1 - margin * 2));
 
@@ -216,20 +222,8 @@ export async function renderImage(
 	}
 }
 
-/** Prepares a picture that the user has chosen for a key. */
-export async function importImage(source: string, allowAnimation: boolean): Promise<string> {
-	if (allowAnimation && isAnimated(source)) {
-		try {
-			const animation = await invoke<string | null>("import_animation", { image: source });
-			if (animation) return animation;
-		} catch (error) {
-			console.error("Could not read the animation, so it is shown as a still picture", error);
-		}
-	}
-	return (await resizeImage(source)) ?? source;
-}
-
-async function resizeImage(source: string): Promise<string | undefined> {
+/** Prepares a picture that does not move to be used for a key. */
+export async function resizeImage(source: string): Promise<string | undefined> {
 	const canvas = document.createElement("canvas");
 	canvas.width = 288;
 	canvas.height = 288;
@@ -239,7 +233,10 @@ async function resizeImage(source: string): Promise<string | undefined> {
 	const image = document.createElement("img");
 	image.crossOrigin = "anonymous";
 	image.src = source;
-	await new Promise((resolve) => (image.onload = resolve));
+	await new Promise((resolve, reject) => {
+		image.onload = resolve;
+		image.onerror = () => reject(new Error("the file is damaged or has an unknown format"));
+	});
 
 	let xOffset = 0,
 		yOffset = 0;

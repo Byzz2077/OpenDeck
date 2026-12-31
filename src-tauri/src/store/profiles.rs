@@ -181,7 +181,7 @@ impl ProfileStores {
 			}
 
 			if !retain {
-				fs::rename(&old_images_path, &new_images_path)?;
+				crate::pictures::move_directory(&old_images_path, &new_images_path)?;
 
 				// Clean up empty old images directory
 				if let Some(parent) = old_images_path.parent() {
@@ -416,32 +416,31 @@ pub async fn mark_profile_stale(device_id: &str, locks: &mut LocksMut<'_>) -> Re
 	Ok(())
 }
 
+fn save_store(store: &mut Store<Profile>) -> Result<(), anyhow::Error> {
+	// Pictures are only written the first time, as the profile refers to their files from then on.
+	crate::pictures::store_all(&mut store.value);
+	store.save()?;
+	store.value.stale = false;
+	Ok(())
+}
+
 pub async fn save_profile_now(device_id: &str, locks: &mut LocksMut<'_>) -> Result<(), anyhow::Error> {
 	let selected_profile = locks.device_stores.get_selected_profile(device_id)?;
 	let device = DEVICES.get(device_id).ok_or_else(|| anyhow!("device not found"))?;
-	let store = locks.profile_stores.get_profile_store_mut(&device, &selected_profile).await?;
-
-	store.save()?;
-	store.value.stale = false;
-
-	Ok(())
+	save_store(locks.profile_stores.get_profile_store_mut(&device, &selected_profile).await?)
 }
 
 /// Save a profile that is not necessarily the selected one.
 pub async fn save_profile(device_id: &str, id: &str, locks: &mut LocksMut<'_>) -> Result<(), anyhow::Error> {
 	let device = DEVICES.get(device_id).ok_or_else(|| anyhow!("device not found"))?;
-	let store = locks.profile_stores.get_profile_store_mut(&device, id).await?;
-	store.save()?;
-	store.value.stale = false;
-	Ok(())
+	save_store(locks.profile_stores.get_profile_store_mut(&device, id).await?)
 }
 
 pub async fn flush_stale_profiles() -> Result<(), anyhow::Error> {
 	let mut locks = acquire_locks_mut().await;
 	for store in locks.profile_stores.stores.values_mut() {
 		if store.value.stale {
-			store.save()?;
-			store.value.stale = false;
+			save_store(store)?;
 		}
 	}
 	Ok(())

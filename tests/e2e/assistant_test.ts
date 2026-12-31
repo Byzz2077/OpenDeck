@@ -139,10 +139,9 @@ test("Drafts can be tried, adjusted, accepted and undone", { settings, profiles 
 	assert.equal(slots["key 3"].settings.word, "pause");
 	assert.ok(slots["key 5"] && slots["touch 1"] && slots["infobar 1"]);
 	assert.equal((await ai.slots("Music"))["key 1"].steps.length, 2);
-	assert.deepEqual(
-		app.files(`images/${DEVICE}/Default/Keypad.2.0`).filter((file) => file.includes("user")),
-		["0-user.svg"],
-	);
+	const pictures = app.files(`images/${DEVICE}/Default/Keypad.2.0`).filter((file) => file.includes("user"));
+	assert.equal(pictures.length, 1);
+	assert.match(pictures[0], /^0-user-[0-9a-f]{16}\.svg$/);
 
 	// So are keys that were changed after accepting it.
 	await app.click("Deck");
@@ -179,7 +178,12 @@ test("Keys can be swapped with their images", { settings, profiles }, async (app
 			{ slot: "key 2", copy_from: { slot: "key 1" } },
 		],
 	});
-	const image = (position: number) => Deno.readTextFileSync(`${app.config}/images/${DEVICE}/~draft-${draft}/1/Keypad.${position}.0/0-user.svg`);
+	const image = (position: number) => {
+		const folder = `images/${DEVICE}/~draft-${draft}/1/Keypad.${position}.0`;
+		const files = app.files(folder).filter((name) => name.endsWith(".svg"));
+		assert.equal(files.length, 1);
+		return Deno.readTextFileSync(`${app.config}/${folder}/${files[0]}`);
+	};
 	assert.match(image(0), /#0000ff/);
 	assert.match(image(1), /#ff0000/);
 });
@@ -199,7 +203,11 @@ test("Several edits of the same key build on each other", { settings, profiles }
 			{ slot: "key 1", title: "Changed" },
 		],
 	});
-	const image = (state: number) => Deno.readTextFileSync(`${app.config}/images/${DEVICE}/~draft-${draft}/1/Keypad.2.0/${state}-user.svg`);
+	const image = (state: number) => {
+		const folder = `images/${DEVICE}/~draft-${draft}/1/Keypad.2.0`;
+		const file = app.files(folder).find((name) => name.startsWith(`${state}-user-`));
+		return Deno.readTextFileSync(`${app.config}/${folder}/${file}`);
+	};
 	assert.match(image(0), /#ff0000/);
 	assert.match(image(1), /#0000ff/);
 
