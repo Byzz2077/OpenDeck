@@ -73,7 +73,7 @@ jobs:
 
       - name: run tests of the frontend and the update script
         working-directory: tests
-        run: deno test --allow-all profile_links_test.ts update_upstream_test.ts
+        run: deno test --allow-all plugin_updates_test.ts profile_links_test.ts update_upstream_test.ts
 
       - name: run end-to-end tests
         working-directory: tests

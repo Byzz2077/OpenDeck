@@ -24,6 +24,9 @@ pub struct PluginManifest {
 	#[serde(alias = "Version")]
 	pub version: String,
 
+	#[serde(alias = "URL")]
+	pub url: Option<String>,
+
 	#[serde(alias = "Icon")]
 	pub icon: String,
 

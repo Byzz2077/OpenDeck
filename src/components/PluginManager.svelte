@@ -7,6 +7,7 @@
 
 	import { t } from "$lib/i18n";
 	import { installedReleases, installedTag, rememberRelease } from "$lib/installedReleases";
+	import { detailsFromManifest, type GitHubPlugin, newerVersion } from "$lib/pluginUpdates";
 	import { getWebserverUrl } from "$lib/ports";
 	import { localisations } from "$lib/settings";
 	import { actionList, deviceSelector, PRODUCT_NAME } from "$lib/singletons";
@@ -70,16 +71,6 @@
 		return assets[choice];
 	}
 
-	type GitHubPlugin = {
-		name: string;
-		author: string;
-		repository: string;
-		description?: string;
-		download_url: string | undefined;
-		flags?: {
-			ai_assisted?: boolean;
-		};
-	};
 	async function installPluginGitHub(id: string, plugin: GitHubPlugin) {
 		if (plugin.download_url) {
 			await installPlugin(plugin.name, plugin.download_url, null, id);
@@ -159,11 +150,11 @@
 
 	async function isUpdateAvailable(plugin: any): Promise<string | false> {
 		const id = plugin.id.endsWith(".sdPlugin") ? plugin.id.slice(0, -9) : plugin.id;
-		const cataloguePlugin = plugins[id];
-		if (!cataloguePlugin || cataloguePlugin.download_url) return false;
+		const details = plugins[id] ?? detailsFromManifest(plugin);
+		if (!details || details.download_url) return false;
 
 		try {
-			const endpoint = new URL(cataloguePlugin.repository);
+			const endpoint = new URL(details.repository);
 			endpoint.hostname = "api." + endpoint.hostname;
 			endpoint.pathname = "/repos" + endpoint.pathname + "/releases/latest";
 
@@ -173,6 +164,7 @@
 
 			const normalizeVersion = (v: string) => v.replace(/^v/, "").replace(/^(\d+\.\d+\.\d+)\.\d+$/, "$1");
 			if (installedTag($installedReleases, plugin) == release.tag_name) return false;
+			if (!plugins[id]) return newerVersion(release, plugin);
 			if (normalizeVersion(release.tag_name) != normalizeVersion(plugin.version)) {
 				return release.tag_name.replace(/^v/, "");
 			} else {
@@ -262,7 +254,7 @@
 	$: installedEntries = installed
 		.map((plugin): Entry => {
 			const id = shortId(plugin.id);
-			const details = plugins?.[id];
+			const details = plugins?.[id] ?? detailsFromManifest(plugin);
 			return {
 				id,
 				name: $localisations?.[plugin.id]?.Name ?? plugin.name,

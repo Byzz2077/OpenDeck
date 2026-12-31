@@ -16,6 +16,8 @@ pub struct PluginInfo {
 	author: String,
 	icon: String,
 	version: String,
+	/// The website of the plugin.
+	url: Option<String>,
 	has_settings_interface: bool,
 	builtin: bool,
 	registered: bool,
@@ -47,6 +49,7 @@ pub async fn list_plugins(app: AppHandle) -> Result<Vec<PluginInfo>, Error> {
 				author: manifest.author,
 				icon: crate::shared::convert_icon(path.join(manifest.icon).to_str().unwrap().to_owned()),
 				version: manifest.version,
+				url: manifest.url,
 				has_settings_interface: manifest.has_settings_interface.unwrap_or(false),
 				builtin: builtins.contains(&id),
 				registered: registered.contains(&id),
