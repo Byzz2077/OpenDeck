@@ -28,7 +28,7 @@
 	export let name: string;
 	export let author: string = "";
 	export let icon: string;
-	/** Entry in the open-source plugin list, if there is one. */
+	/** Where the plugin comes from, if it is in the open-source plugin list or its manifest has a link to GitHub. */
 	export let details: Details | undefined = undefined;
 	export let installed: Installed | undefined = undefined;
 	export let version: string = installed?.version ?? "";
