@@ -92,6 +92,12 @@ pub async fn update_image(context: &crate::shared::Context, image: Option<&str>)
 	Ok(())
 }
 
+/// Width and height of the images that the keys of a device show.
+pub async fn key_size(id: &str) -> Option<u32> {
+	let size = ELGATO_DEVICES.read().await.get(id)?.kind().key_image_format().size;
+	(size.0 > 0 && size.0 == size.1).then_some(size.0 as u32)
+}
+
 /// Show an image on a key without encoding it for anything else first.
 pub async fn update_key(context: &crate::shared::Context, image: image::DynamicImage) -> Result<(), anyhow::Error> {
 	if let Some(device) = ELGATO_DEVICES.read().await.get(&context.device)

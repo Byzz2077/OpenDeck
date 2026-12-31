@@ -6,13 +6,21 @@ const profiles = {
 	Other: {},
 };
 
-/** A GIF of a single pixel, that is red and blue in turns. */
-function blinking(milliseconds: number): string {
-	const frame = (pixel: number) => [0x21, 0xf9, 4, 0, milliseconds / 10, 0, 0, 0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, pixel, 1, 0];
-	const header = [...new TextEncoder().encode("GIF89a"), 1, 0, 1, 0, 0x91, 0, 0];
-	const colours = [255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0];
-	return btoa(String.fromCharCode(...header, ...colours, ...frame(0x44), ...frame(0x4c), 0x3b));
+/** A GIF of a single pixel, that has the given colours in turns. */
+function gif(milliseconds: number, colours: [number, number, number][]): string {
+	const frames = colours.map((colour) => [
+		...[0x21, 0xf9, 4, 0, milliseconds / 10, 0, 0, 0],
+		// Each frame has colours of its own.
+		...[0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0x80, ...colour, 0, 0, 0, 2, 2, 0x44, 1, 0],
+	]);
+	return btoa(String.fromCharCode(...new TextEncoder().encode("GIF89a"), 1, 0, 1, 0, 0, 0, 0, ...frames.flat(), 0x3b));
 }
+
+const blinking = (milliseconds: number) =>
+	gif(milliseconds, [
+		[255, 0, 0],
+		[0, 0, 255],
+	]);
 
 /** Chooses a picture for the selected key, in the same way as with the file dialog. */
 async function choosePicture(app: App, name: string, type: string, base64: string) {
@@ -120,6 +128,64 @@ test("Animated pictures can be replaced by still ones", { profiles }, async (app
 	await choosePicture(app, "damaged.gif", "image/gif", btoa("GIF89a"));
 	await isStill(app, 0);
 	assert.equal(deck.image(0), before);
+});
+
+test("Animations are played at their speed without leaving out frames", { profiles }, async (app) => {
+	const { deck } = app;
+	await until("the key has an image", () => deck.image(0));
+	await app.selectKey(0);
+	const colours = Array.from({ length: 50 }, (_, i): [number, number, number] => [(i % 10) * 25, Math.floor(i / 10) * 50, 128]);
+	// GIFs that are meant to have 30 frames per second have 33.
+	await choosePicture(app, "fast.gif", "image/gif", gif(30, colours));
+	await until("all frames were shown", () => new Set(images(app, 0, 0)).size > 50);
+
+	const start = deck.events.length;
+	await sleep(3000);
+	const shown = images(app, 0, start);
+	assert.ok(shown.length > 80 && shown.length < 110, `${shown.length} frames in 3 seconds`);
+	// They are in order, as each one is followed by the same one in each round.
+	const next = new Map<string | null, Set<string | null>>();
+	for (const [i, image] of shown.slice(0, -1).entries()) next.set(image, (next.get(image) ?? new Set()).add(shown[i + 1]));
+	const inOrder = [...next.values()].filter((images) => images.size == 1).length;
+	assert.ok(inOrder >= 45, `only ${inOrder} of 50 frames were always followed by the same one`);
+});
+
+test("Animations never appear in another profile", { profiles: { Default: profiles.Default, Other: { 0: savedInstance("Keypad.0", ECHO) } } }, async (app) => {
+	const { deck } = app;
+	await until("the key has an image", () => deck.image(0));
+	const frames: { [profile: string]: string[] } = {};
+	for (const [profile, colour] of Object.entries({ Default: 0, Other: 200 })) {
+		await app.click(profile);
+		await until("the profile is shown", () => app.script("return document.body.innerText.includes(arguments[0])", profile));
+		await sleep(500);
+		await app.selectKey(0);
+		await choosePicture(
+			app,
+			`${profile}.gif`,
+			"image/gif",
+			gif(30, [
+				[colour, 255, 0],
+				[colour, 0, 255],
+			]),
+		);
+		await until("the picture is saved", () => app.files(`images/${DEVICE}/${profile}/Keypad.0.0`).some((name) => name.endsWith(".webp")));
+		frames[profile] = (await plays(app, 0)) as string[];
+	}
+	assert.ok(frames.Default.every((frame) => !frames.Other.includes(frame)));
+
+	for (let i = 0; i < 24; i++) {
+		await app.click(i % 2 ? "Other" : "Default");
+		await sleep((i * 37) % 120);
+	}
+	for (const profile of ["Default", "Other", "Default"]) {
+		await app.click(profile);
+		await until(`${profile} is shown`, () => frames[profile].includes(deck.image(0)!));
+		const start = deck.events.length;
+		await sleep(1000);
+		const shown = images(app, 0, start);
+		assert.ok(shown.length > 20, `only ${shown.length} frames were shown`);
+		for (const image of shown) assert.ok(frames[profile].includes(image!), `a frame of another profile was shown in ${profile}`);
+	}
 });
 
 /** The file of the animation that a key of a saved profile has. */

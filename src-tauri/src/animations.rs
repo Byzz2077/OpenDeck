@@ -2,178 +2,105 @@
 //!
 //! The window cannot do this itself, as its timers are slowed down while it is hidden. It describes how a key looks instead,
 //! and the frames are drawn here for as long as the key shows them.
+//!
+//! Each animation has a thread of its own. The timers of the async runtime are only accurate to about 16 ms on Windows, which is
+//! half of the time that a frame is shown for, while threads can sleep precisely. Only one frame is in memory at a time.
 
-use crate::animated_pictures::{MAX_DURATION, SIZE, read_frames, resize};
+use crate::animated_pictures::{SIZE, convert};
+use crate::events::outbound::devices::{key_size, send_frame, send_image};
+use crate::key_drawing::{Animation, Look};
 use crate::shared::{Context, DEVICES};
 
-use std::io::Cursor;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Cursor, Seek};
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
+use anyhow::{Result, bail};
 use dashmap::DashMap;
-use image::codecs::jpeg::JpegEncoder;
-use image::imageops::{self, FilterType};
-use image::{DynamicImage, Rgba, RgbaImage};
-use serde::Deserialize;
+use image::RgbaImage;
+use image_webp::{DecodingError, WebPDecoder};
+use tokio::runtime::Handle;
 use tokio::sync::Mutex;
 
-/// The shortest time that a frame is shown for. Faster animations skip frames, as each of them has to be sent to the device.
-const MIN_DELAY: Duration = Duration::from_millis(50);
-/// Longer animations skip frames as well, as all of them are kept in memory while they are shown.
-const MAX_FRAMES: usize = 150;
-/// The part of a key that is left empty on each side while it is pressed, in the same way as in `rendererHelper.ts`.
-const PRESSED_MARGIN: f32 = 0.1;
+/// An animation that is further behind than this, such as after the computer has slept, goes on from where it was.
+const MAX_LAG: Duration = Duration::from_millis(500);
+/// How often an animation checks whether its device is still asleep.
+const SLEEP_INTERVAL: Duration = Duration::from_millis(250);
+/// How often it is logged that frames were skipped.
+const REPORT_INTERVAL: Duration = Duration::from_secs(60);
 
-struct Frame {
-	image: RgbaImage,
-	delay: Duration,
+trait Source: BufRead + Seek + Send {}
+impl<T: BufRead + Seek + Send> Source for T {}
+
+/// Reads an animation frame by frame, over and over again.
+struct Reader {
+	decoder: WebPDecoder<Box<dyn Source>>,
+	frame: RgbaImage,
 }
 
-/// How a key with an animated picture looks.
-#[derive(Clone, Deserialize)]
-pub struct Animation {
-	/// The picture, as a data URL or the path of a file.
-	source: String,
-	/// A data URL of everything that is drawn on top of the picture, such as the title.
-	overlay: Option<String>,
-	background: String,
-	/// Size of the picture in percent.
-	scale: f32,
-	/// Clockwise rotation of the picture in degrees. The overlay is already rotated.
-	rotation: u16,
-	pressed: bool,
-}
-
-/// The parts of a key that stay the same in each frame.
-struct Look {
-	overlay: Option<RgbaImage>,
-	background: Rgba<u8>,
-	scale: f32,
-	rotation: u16,
-	pressed: bool,
-}
-
-impl Look {
-	fn new(animation: &Animation) -> Result<Self> {
-		let overlay = match &animation.overlay {
-			Some(overlay) => {
-				let overlay = image::load_from_memory(&read_source(overlay)?)?.into_rgba8();
-				Some(if overlay.dimensions() == (SIZE, SIZE) {
-					overlay
-				} else {
-					imageops::resize(&overlay, SIZE, SIZE, FilterType::Triangle)
-				})
+impl Reader {
+	/// Returns nothing if the picture does not move.
+	fn open(source: &str) -> Result<Option<Self>> {
+		let source: Box<dyn Source> = if crate::pictures::is_animation(source) {
+			Box::new(BufReader::with_capacity(16 * 1024, File::open(source)?))
+		} else {
+			// Animations from earlier versions are converted each time, as they are small.
+			let picture = if source.starts_with("data:") {
+				crate::pictures::decode_data_url(source)?
+			} else {
+				std::fs::read(source)?
+			};
+			let mut converted = Cursor::new(vec![]);
+			if convert(&picture, &mut converted)?.is_none() {
+				return Ok(None);
 			}
-			None => None,
+			converted.set_position(0);
+			Box::new(converted)
 		};
-		Ok(Self {
-			overlay,
-			background: parse_colour(&animation.background),
-			scale: animation.scale / 100.0,
-			rotation: animation.rotation,
-			pressed: animation.pressed,
-		})
-	}
 
-	fn draw(&self, frame: &Frame) -> DynamicImage {
-		let mut key = RgbaImage::from_pixel(SIZE, SIZE, self.background);
-		overlay_centred(&mut key, &frame.image, self.scale);
-		let mut key = match self.rotation {
-			90 => imageops::rotate90(&key),
-			180 => imageops::rotate180(&key),
-			270 => imageops::rotate270(&key),
-			_ => key,
-		};
-		if let Some(overlay) = &self.overlay {
-			imageops::overlay(&mut key, overlay, 0, 0);
+		let decoder = WebPDecoder::new(source)?;
+		if !decoder.is_animated() || !decoder.has_alpha() || decoder.dimensions() != (SIZE, SIZE) {
+			bail!("the animation has an unexpected format");
 		}
-		if self.pressed {
-			let mut smaller = RgbaImage::from_pixel(SIZE, SIZE, Rgba([0, 0, 0, 255]));
-			overlay_centred(&mut smaller, &key, 1.0 - PRESSED_MARGIN * 2.0);
-			key = smaller;
+		let frame = RgbaImage::new(SIZE, SIZE);
+		Ok(Some(Self { decoder, frame }))
+	}
+
+	/// Goes on to the next frame, and returns how long it is shown for.
+	fn advance(&mut self) -> Result<Duration> {
+		let delay = match self.decoder.read_frame(&mut self.frame) {
+			Err(DecodingError::NoMoreFrames) => {
+				self.decoder.reset_animation();
+				self.decoder.read_frame(&mut self.frame)
+			}
+			result => result,
+		}?;
+		// A damaged file must not keep the thread busy.
+		Ok(Duration::from_millis(delay.max(10).into()))
+	}
+}
+
+/// Decides when frames are shown. Those that are too late are skipped, so that a slow device does not slow an animation down.
+struct Clock {
+	/// When the next frame starts.
+	next: Instant,
+}
+
+impl Clock {
+	/// Goes on to the frame that is shown at the given time, and returns how many were skipped.
+	fn advance(&mut self, now: Instant, mut advance: impl FnMut() -> Result<Duration>) -> Result<u32> {
+		if now.saturating_duration_since(self.next) > MAX_LAG {
+			self.next = now;
 		}
-		DynamicImage::ImageRgba8(key).into_rgb8().into()
-	}
-}
-
-fn overlay_centred(below: &mut RgbaImage, image: &RgbaImage, scale: f32) {
-	let size = ((SIZE as f32 * scale).round() as u32).max(1);
-	let offset = (SIZE as i64 - size as i64) / 2;
-	if size == SIZE {
-		imageops::overlay(below, image, 0, 0);
-	} else {
-		imageops::overlay(below, &resize(image, size, size), offset, offset);
-	}
-}
-
-fn parse_colour(colour: &str) -> Rgba<u8> {
-	let channel = |index: usize| colour.get(1 + index * 2..3 + index * 2).and_then(|digits| u8::from_str_radix(digits, 16).ok()).unwrap_or(0);
-	Rgba([channel(0), channel(1), channel(2), 255])
-}
-
-fn read_source(source: &str) -> Result<Vec<u8>> {
-	if source.starts_with("data:") {
-		crate::pictures::decode_data_url(source)
-	} else {
-		Ok(std::fs::read(source)?)
-	}
-}
-
-/// Reads the frames of an animation. Pictures that do not move have at most one.
-fn decode(source: &str) -> Result<Vec<Frame>> {
-	let mut thinner = Thinner::new(MIN_DELAY);
-	let mut duration = Duration::ZERO;
-	for frame in read_frames(Cursor::new(read_source(source)?))? {
-		let frame = match frame {
-			Ok(frame) => frame,
-			// Browsers play files with a damaged end as well.
-			Err(_) if !thinner.frames.is_empty() => break,
-			Err(error) => return Err(error.into()),
-		};
-		let delay = match Duration::from(frame.delay()) {
-			// Browsers do the same, and animations are made with that in mind.
-			delay if delay <= Duration::from_millis(10) => Duration::from_millis(100),
-			delay => delay,
-		};
-		thinner.push(delay, || {
-			let image = frame.into_buffer();
-			if image.dimensions() == (SIZE, SIZE) { image } else { resize(&image, SIZE, SIZE) }
-		});
-		duration += delay;
-		if duration >= MAX_DURATION {
-			break;
-		}
-	}
-
-	let mut frames = thinner.frames;
-	if frames.len() > MAX_FRAMES {
-		let mut thinner = Thinner::new(duration / MAX_FRAMES as u32);
-		for frame in frames {
-			thinner.push(frame.delay, || frame.image);
-		}
-		frames = thinner.frames;
-	}
-	Ok(frames)
-}
-
-/// Leaves out frames that would be shown for too short a time, without changing the speed of the animation.
-struct Thinner {
-	min_delay: Duration,
-	frames: Vec<Frame>,
-}
-
-impl Thinner {
-	fn new(min_delay: Duration) -> Self {
-		Self { min_delay, frames: vec![] }
-	}
-
-	fn push(&mut self, delay: Duration, image: impl FnOnce() -> RgbaImage) {
-		match self.frames.last_mut() {
-			Some(last) if last.delay < self.min_delay => last.delay += delay,
-			_ => self.frames.push(Frame { image: image(), delay }),
+		let mut skipped = 0;
+		loop {
+			self.next += advance()?;
+			if self.next > now {
+				return Ok(skipped);
+			}
+			skipped += 1;
 		}
 	}
 }
@@ -181,22 +108,15 @@ impl Thinner {
 struct Player {
 	source: String,
 	look: Look,
-	/// Missing until they have been read.
-	frames: Option<Vec<Frame>>,
-	index: usize,
-}
-
-impl Player {
-	fn draw(&self) -> Option<DynamicImage> {
-		self.frames.as_ref()?.get(self.index).map(|frame| self.look.draw(frame))
-	}
+	/// Missing until it has been opened.
+	reader: Option<Reader>,
 }
 
 /// What a slot of a device shows. It is locked while an image is sent, so that a late frame never replaces a newer image.
 #[derive(Default)]
 struct Slot {
 	player: Option<Player>,
-	/// Changes whenever another animation or none is shown, which ends the task of the previous one.
+	/// Changes whenever another animation or none is shown, which ends the thread of the previous one.
 	generation: u64,
 }
 
@@ -222,83 +142,101 @@ fn is_supported(context: &Context) -> bool {
 			.is_some_and(|device| (context.position as u16) < device.rows as u16 * device.columns as u16)
 }
 
-/// Shows an image in a slot in place of what it has shown so far. If there is an animation, the image is only shown until its frames are known.
+/// Shows an image in a slot in place of what it has shown so far. If there is an animation, the image is only shown until its first frame is known.
 pub async fn show(context: Context, image: Option<String>, animation: Option<Animation>) -> Result<()> {
 	let slot_lock = slot(&context);
 	let mut slot = slot_lock.lock().await;
 
 	let Some(animation) = animation.filter(|_| image.is_some() && is_supported(&context)) else {
 		slot.stop();
-		return crate::events::outbound::devices::send_image(&context, image).await;
+		return send_image(&context, image).await;
 	};
-	let look = match Look::new(&animation) {
+	let look = match Look::new(&animation, key_size(&context.device).await) {
 		Ok(look) => look,
 		Err(error) => {
 			slot.stop();
 			log::warn!("Failed to read the look of an animated key: {error}");
-			return crate::events::outbound::devices::send_image(&context, image).await;
+			return send_image(&context, image).await;
 		}
 	};
 
 	// The animation goes on if only something else has changed, such as the title or whether the key is pressed.
 	if let Some(player) = slot.player.as_mut().filter(|player| player.source == animation.source) {
 		player.look = look;
-		return match player.draw() {
-			Some(frame) => crate::events::outbound::devices::send_frame(&context, frame).await,
-			None => crate::events::outbound::devices::send_image(&context, image).await,
+		return match &player.reader {
+			Some(reader) => send_frame(&context, player.look.draw(&reader.frame)).await,
+			None => send_image(&context, image).await,
 		};
 	}
 
 	slot.stop();
+	let generation = slot.generation;
 	slot.player = Some(Player {
 		source: animation.source.clone(),
 		look,
-		frames: None,
-		index: 0,
+		reader: None,
 	});
-	tokio::spawn(play(context.clone(), slot_lock.clone(), slot.generation, animation.source));
-	crate::events::outbound::devices::send_image(&context, image).await
+	let (thread_context, thread_slot, runtime) = (context.clone(), slot_lock.clone(), Handle::current());
+	let thread = std::thread::Builder::new().name("animation".to_owned()).spawn(move || {
+		if let Err(error) = play(&thread_context, &thread_slot, generation, &animation.source, &runtime) {
+			log::warn!("Failed to play an animated picture: {error}");
+		}
+	});
+	if let Err(error) = thread {
+		log::warn!("Failed to start an animation: {error}");
+	}
+	send_image(&context, image).await
 }
 
-async fn play(context: Context, slot: Arc<Mutex<Slot>>, generation: u64, source: String) {
-	let frames = tokio::task::spawn_blocking(move || decode(&source)).await;
-	let frames = match frames {
-		Ok(Ok(frames)) if frames.len() > 1 => frames,
-		Ok(Ok(_)) => return,
-		Ok(Err(error)) => return log::warn!("Failed to read an animated picture: {error}"),
-		Err(error) => return log::warn!("Failed to read an animated picture: {error}"),
-	};
+fn play(context: &Context, slot: &Mutex<Slot>, generation: u64, source: &str, runtime: &Handle) -> Result<()> {
+	let Some(mut reader) = Reader::open(source)? else { return Ok(()) };
+	let first_delay = reader.advance()?;
+	let mut opened = Some(reader);
 
-	let mut next = Instant::now();
-	let mut frames = Some(frames);
+	let mut clock = Clock { next: Instant::now() };
+	let (mut shown, mut skipped, mut reported) = (0, 0, Instant::now());
 	loop {
+		let is_asleep = crate::device_sleep::is_device_sleeping(&context.device);
 		{
-			let mut slot = slot.lock().await;
+			let mut slot = slot.blocking_lock();
 			if slot.generation != generation {
-				return;
+				return Ok(());
 			}
-			let Some(player) = &mut slot.player else { return };
-			if let Some(frames) = frames.take() {
-				player.frames = Some(frames);
-			} else {
-				player.index = (player.index + 1) % player.frames.as_ref().map_or(1, Vec::len);
+			let Some(player) = &mut slot.player else { return Ok(()) };
+			if let Some(opened) = opened.take() {
+				player.reader = Some(opened);
+				clock.next += first_delay;
+			} else if !is_asleep && let Some(reader) = &mut player.reader {
+				skipped += clock.advance(Instant::now(), || reader.advance())?;
 			}
-			next += player.frames.as_ref().map_or(MIN_DELAY, |frames| frames[player.index].delay);
-
 			// Nobody can see the keys of a sleeping device.
-			if !crate::device_sleep::is_device_sleeping(&context.device)
-				&& let Some(frame) = player.draw()
-				&& let Err(error) = crate::events::outbound::devices::send_frame(&context, frame).await
+			if !is_asleep
+				&& let Some(reader) = &player.reader
+				&& let Err(error) = runtime.block_on(send_frame(context, player.look.draw(&reader.frame)))
 			{
-				log::warn!("Failed to show a frame of an animated picture: {error}");
-				return slot.stop();
+				slot.stop();
+				return Err(error);
 			}
 		}
 
-		// A device that is too slow drops behind, rather than being sent several frames at once.
-		let now = Instant::now();
-		next = next.max(now);
-		tokio::time::sleep(next - now).await;
+		if is_asleep {
+			std::thread::sleep(SLEEP_INTERVAL);
+			clock.next = Instant::now();
+			continue;
+		}
+		shown += 1;
+		if reported.elapsed() > REPORT_INTERVAL {
+			if skipped > 0 {
+				log::info!(
+					"Key {} of {} skipped {skipped} of {} frames, as the device or the computer was too slow",
+					context.position + 1,
+					context.device,
+					shown + skipped
+				);
+			}
+			(shown, skipped, reported) = (0, 0, Instant::now());
+		}
+		std::thread::sleep(clock.next.saturating_duration_since(Instant::now()));
 	}
 }
 
@@ -309,80 +247,95 @@ pub async fn stop(context: &Context) {
 
 /// Stops the animations of a device, or of all devices. No more frames are sent once this returns.
 pub async fn stop_all(device: Option<&str>) {
-	let slots = SLOTS
-		.iter()
-		.filter(|entry| device.is_none_or(|device| entry.key().0 == device))
-		.map(|entry| entry.value().clone())
-		.collect::<Vec<_>>();
-	for slot in slots {
+	for slot in slots(|(id, ..)| device.is_none_or(|device| id == device)) {
 		slot.lock().await.stop();
 	}
 }
 
-pub fn to_jpeg_data_url(frame: &DynamicImage) -> Result<String> {
-	let mut bytes = vec![];
-	JpegEncoder::new_with_quality(&mut bytes, 90).encode_image(frame)?;
-	Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)))
+/// Stops the animations that are read from files in a directory, which can not be renamed on Windows until they are closed.
+pub async fn close_files(directory: &Path) {
+	// Only keys have animations. The slots of dials must not be locked here, as they need the profiles, which the caller may have locked.
+	for slot in slots(|(_, controller, _)| controller == "Keypad") {
+		let mut slot = slot.lock().await;
+		if slot.player.as_ref().is_some_and(|player| Path::new(&player.source).starts_with(directory)) {
+			slot.stop();
+		}
+	}
+}
+
+fn slots(filter: impl Fn(&SlotKey) -> bool) -> Vec<Arc<Mutex<Slot>>> {
+	SLOTS.iter().filter(|entry| filter(entry.key())).map(|entry| entry.value().clone()).collect()
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::animated_pictures::tests::{BLUE, RED, gif};
 
-	use crate::animated_pictures::tests::{BLUE, RED};
+	const FRAME: Duration = Duration::from_millis(40);
 
-	fn look() -> Look {
-		Look {
-			overlay: None,
-			background: Rgba([0, 0, 0, 255]),
-			scale: 1.0,
-			rotation: 0,
-			pressed: false,
+	#[test]
+	fn animations_are_repeated() {
+		use base64::Engine;
+		let gif = gif(8, 8, &[(RED, 100), (BLUE, 200)]);
+		let url = format!("data:image/gif;base64,{}", base64::engine::general_purpose::STANDARD.encode(gif));
+		let mut reader = Reader::open(&url).unwrap().unwrap();
+		for _ in 0..3 {
+			assert_eq!(reader.advance().unwrap(), Duration::from_millis(100));
+			assert_eq!(reader.frame.get_pixel(70, 70), &RED);
+			assert_eq!(reader.advance().unwrap(), Duration::from_millis(200));
+			assert_eq!(reader.frame.get_pixel(70, 70), &BLUE);
 		}
 	}
 
-	fn is_close(image: &DynamicImage, x: u32, y: u32, colour: Rgba<u8>) -> bool {
-		let pixel = image.to_rgba8().get_pixel(x, y).0;
-		pixel.iter().zip(colour.0).all(|(a, b)| a.abs_diff(b) < 12)
-	}
-
 	#[test]
-	fn keys_are_drawn_with_everything_that_belongs_to_them() {
-		let mut image = RgbaImage::from_pixel(SIZE, SIZE, RED);
-		imageops::replace(&mut image, &RgbaImage::from_pixel(SIZE / 2, SIZE, BLUE), 0, 0);
-		let frame = Frame { image, delay: MIN_DELAY };
-
-		let key = look().draw(&frame);
-		assert!(is_close(&key, 10, 72, BLUE) && is_close(&key, 130, 72, RED));
-
-		let green = Rgba([0, 255, 0, 255]);
-		let half = Look {
-			scale: 0.5,
-			background: parse_colour("#00FF00"),
-			..look()
+	fn frames_are_shown_at_the_right_time() {
+		let start = Instant::now();
+		let mut clock = Clock { next: start };
+		for i in 0..100 {
+			// Threads always wake up a little too late, which must not add up.
+			let now = start + FRAME * i + Duration::from_millis(3);
+			assert_eq!(clock.advance(now, || Ok(FRAME)).unwrap(), 0);
+			assert_eq!(clock.next, start + FRAME * (i + 1));
 		}
-		.draw(&frame);
-		assert!(is_close(&half, 10, 72, green) && is_close(&half, 50, 72, BLUE) && is_close(&half, 90, 72, RED));
-
-		let double = Look { scale: 2.0, ..look() }.draw(&frame);
-		assert!(is_close(&double, 2, 2, BLUE) && is_close(&double, 141, 141, RED));
-
-		let rotated = Look { rotation: 90, ..look() }.draw(&frame);
-		assert!(is_close(&rotated, 72, 10, BLUE) && is_close(&rotated, 72, 130, RED));
-
-		let mut overlay = RgbaImage::new(SIZE, SIZE);
-		overlay.put_pixel(20, 20, green);
-		let titled = Look { overlay: Some(overlay), ..look() }.draw(&frame);
-		assert!(is_close(&titled, 20, 20, green) && is_close(&titled, 22, 20, BLUE));
-
-		let pressed = Look { pressed: true, ..look() }.draw(&frame);
-		assert!(is_close(&pressed, 5, 72, Rgba([0, 0, 0, 255])) && is_close(&pressed, 20, 72, BLUE));
 	}
 
 	#[test]
-	fn colours_can_have_transparency() {
-		assert_eq!(parse_colour("#0a141e"), Rgba([10, 20, 30, 255]));
-		assert_eq!(parse_colour("#0a141e80"), Rgba([10, 20, 30, 255]));
-		assert_eq!(parse_colour(""), Rgba([0, 0, 0, 255]));
+	fn late_frames_are_skipped() {
+		let start = Instant::now();
+		let mut clock = Clock { next: start };
+		let mut frame = 0;
+		// Each frame takes three times as long to send as it is shown for.
+		for i in 0..10 {
+			clock
+				.advance(start + FRAME * 3 * i, || {
+					frame += 1;
+					Ok(FRAME)
+				})
+				.unwrap();
+			assert_eq!(frame, 3 * i + 1, "it does not keep its speed");
+		}
+	}
+
+	#[test]
+	fn animations_go_on_after_a_long_pause() {
+		let start = Instant::now();
+		let mut clock = Clock { next: start };
+		let later = start + Duration::from_secs(3600);
+		assert_eq!(clock.advance(later, || Ok(FRAME)).unwrap(), 0);
+		assert_eq!(clock.next, later + FRAME);
+	}
+
+	/// Sending works from the thread of an animation, although the device library expects to be called by the async runtime.
+	#[test]
+	fn threads_can_use_the_runtime() {
+		let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+		let handle = runtime.handle().clone();
+		let slot = Arc::new(Mutex::new(1));
+		let thread = std::thread::spawn(move || {
+			let slot = slot.blocking_lock();
+			handle.block_on(async { tokio::task::block_in_place(|| *slot) })
+		});
+		assert_eq!(thread.join().unwrap(), 1);
 	}
 }

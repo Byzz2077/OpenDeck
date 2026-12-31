@@ -1,10 +1,12 @@
 use super::{send_to_all_plugins, send_to_plugin};
 
+use crate::animated_pictures::SIZE;
 use crate::encoder_layouts::generate_encoder_image;
 use crate::plugins::{DEVICE_NAMESPACES, info_param::DeviceInfo};
 
 use base64::Engine;
-use image::{DynamicImage, ImageFormat};
+use image::codecs::jpeg::JpegEncoder;
+use image::{DynamicImage, ImageFormat, RgbaImage};
 use serde::Serialize;
 use std::io::Cursor;
 
@@ -74,15 +76,28 @@ pub async fn send_image(context: &crate::shared::Context, image: Option<String>)
 	Ok(())
 }
 
+/// Width and height of the images that the keys of a device show.
+pub async fn key_size(device: &str) -> u32 {
+	// Plugins that provide devices resize the images themselves.
+	crate::elgato::key_size(device).await.unwrap_or(SIZE)
+}
+
 /// Sends a frame of the animated picture of a key to a device.
-pub async fn send_frame(context: &crate::shared::Context, frame: DynamicImage) -> Result<(), anyhow::Error> {
+pub async fn send_frame(context: &crate::shared::Context, frame: RgbaImage) -> Result<(), anyhow::Error> {
+	let frame = DynamicImage::from(DynamicImage::from(frame).into_rgb8());
 	let plugin = DEVICE_NAMESPACES.read().await.get(&context.device[..2]).cloned();
 	match plugin {
 		// Messages for plugins that are not running are kept until they are, which would be too much for frames.
 		Some(plugin) if !crate::events::registered_plugins().await.contains(&plugin) => Ok(()),
-		Some(_) => send_image(context, Some(crate::animations::to_jpeg_data_url(&frame)?)).await,
+		Some(_) => send_image(context, Some(to_jpeg_data_url(&frame)?)).await,
 		None => crate::elgato::update_key(context, frame).await,
 	}
+}
+
+fn to_jpeg_data_url(frame: &DynamicImage) -> Result<String, anyhow::Error> {
+	let mut bytes = vec![];
+	JpegEncoder::new_with_quality(&mut bytes, 90).encode_image(frame)?;
+	Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
 async fn to_encoder_jpeg_data_uri(context: &crate::shared::Context, image: &str) -> Result<String, anyhow::Error> {

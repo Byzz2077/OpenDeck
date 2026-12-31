@@ -8,8 +8,9 @@ use std::io::{BufRead, Cursor, Read, Seek, SeekFrom, Write};
 use std::time::Duration;
 
 use anyhow::{Result, bail};
+use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
 use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder, webp::WebPEncoder};
-use image::imageops::{self, FilterType};
+use image::imageops;
 use image::{AnimationDecoder, ExtendedColorType, Frames, ImageDecoder, ImageEncoder, ImageFormat, Limits, Rgba, RgbaImage};
 
 /// Width and height of stored pictures. No device has keys with a higher resolution.
@@ -120,14 +121,9 @@ fn fit(image: &RgbaImage) -> RgbaImage {
 	let (width, height) = image.dimensions();
 	let scale = SIZE as f32 / width.max(height) as f32;
 	let scaled = |length: u32| ((length as f32 * scale).round() as u32).clamp(1, SIZE);
-	let mut square = if (width, height) == (SIZE, SIZE) {
-		image.clone()
-	} else {
-		let (width, height) = (scaled(width), scaled(height));
-		let mut square = RgbaImage::new(SIZE, SIZE);
-		imageops::replace(&mut square, &resize(image, width, height), (SIZE - width) as i64 / 2, (SIZE - height) as i64 / 2);
-		square
-	};
+	let (width, height) = (scaled(width), scaled(height));
+	let mut square = RgbaImage::new(SIZE, SIZE);
+	imageops::replace(&mut square, &resize(image, width, height), (SIZE - width) as i64 / 2, (SIZE - height) as i64 / 2);
 	// Invisible pixels with different colours would only take up space.
 	for pixel in square.pixels_mut().filter(|pixel| pixel[3] == 0) {
 		*pixel = Rgba([0; 4]);
@@ -137,22 +133,15 @@ fn fit(image: &RgbaImage) -> RgbaImage {
 
 /// Resizes an image without mixing the invisible colour of transparent pixels into the ones next to them.
 pub fn resize(image: &RgbaImage, width: u32, height: u32) -> RgbaImage {
-	if image.pixels().all(|pixel| pixel[3] == 255) {
-		return imageops::resize(image, width, height, FilterType::Triangle);
+	if image.dimensions() == (width, height) {
+		return image.clone();
 	}
-	let mut image = image.clone();
-	for Rgba([r, g, b, a]) in image.pixels_mut() {
-		for channel in [r, g, b] {
-			*channel = (*channel as u16 * *a as u16 / 255) as u8;
-		}
+	let mut resized = RgbaImage::new(width, height);
+	let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
+	if let Err(error) = Resizer::new().resize(image, &mut resized, &options) {
+		log::warn!("Failed to resize a picture: {error}");
 	}
-	let mut image = imageops::resize(&image, width, height, FilterType::Triangle);
-	for Rgba([r, g, b, a]) in image.pixels_mut().filter(|pixel| pixel[3] > 0) {
-		for channel in [r, g, b] {
-			*channel = (*channel as u16 * 255 / *a as u16).min(255) as u8;
-		}
-	}
-	image
+	resized
 }
 
 /// Writes an animated WebP file. See <https://developers.google.com/speed/webp/docs/riff_container>.

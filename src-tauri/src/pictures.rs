@@ -46,10 +46,15 @@ pub fn clean_up() {
 	let _ = fs::remove_dir_all(temporary_directory());
 }
 
+/// Whether a picture is an animation that was converted.
+pub fn is_animation(picture: &str) -> bool {
+	let name = Path::new(picture).file_name().unwrap_or_default().to_string_lossy();
+	name.contains(ANIMATION) && name.ends_with(".webp")
+}
+
 /// The still picture that belongs to an animation.
 fn still_path(animation: &Path) -> Option<PathBuf> {
-	let name = animation.file_name()?.to_str()?;
-	(name.contains(ANIMATION) && name.ends_with(".webp")).then(|| animation.with_extension("png"))
+	is_animation(animation.to_str()?).then(|| animation.with_extension("png"))
 }
 
 /// Whether two pictures are known to be the same without reading them.
