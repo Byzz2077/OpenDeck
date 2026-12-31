@@ -136,6 +136,7 @@ Auto-switching: `application_watcher.rs` polls active window every 250ms, trigge
 **Button press**: `elgato.rs` → `outbound::keypad::key_down()` → WebSocket → Plugin's `key_down` handler
 **Set image**: Plugin sends `setImage` → `inbound::states::set_image()` → `elgato::update_image()` → Device hardware
 **Overlay**: Optional `overlay` in payload of `setImage` = image drawn on top of picture chosen by user (`image_override`), ignored otherwise. Not saved, plugins resend on `willAppear`.
+**Switch page**: Starter pack sends `switchPage` with offset → `inbound::misc::switch_page()` → `store::pages::neighbour()` → same as `switchProfile`. Page sets saved as `page_sets` in `profiles/<device>.json`, names of profiles irrelevant. Names only used once to take over sets from earlier versions.
 **Property inspector**: User edits in iframe → `sendToPlugin` → Plugin updates → `setSettings` → Profile saved
 
 ## Integration Points

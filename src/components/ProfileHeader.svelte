@@ -7,6 +7,7 @@
 	import Minus from "phosphor-svelte/lib/Minus";
 	import Palette from "phosphor-svelte/lib/Palette";
 	import Plus from "phosphor-svelte/lib/Plus";
+	import PagesEditor from "./PagesEditor.svelte";
 
 	import { t } from "$lib/i18n";
 	import { chooseColour, type GroupColours, PROFILE_COLOURS } from "$lib/profileColours";
@@ -22,6 +23,8 @@
 	export let draft: Draft | undefined;
 
 	let choosing = false;
+	let editingPages = false;
+	let pagesButton: HTMLButtonElement;
 
 	$: target = draft?.profiles.find(({ id }) => id == profile.id)?.target ?? profile.id;
 	$: groups = sections.flatMap((section) => section.groups);
@@ -32,7 +35,7 @@
 	$: colourName = colours[colourKey];
 </script>
 
-<div class="flex flex-row flex-wrap items-center gap-x-4 gap-y-2 min-h-12 pl-3">
+<div class="relative flex flex-row flex-wrap items-center gap-x-4 gap-y-2 min-h-12 pl-3">
 	<h1 class="min-w-0 truncate font-bold text-4xl tracking-tight text-neutral-200">{draft ? displayName(target) : (group?.name ?? displayName(target))}</h1>
 
 	{#if draft && draft.profiles.length > 1}
@@ -46,21 +49,35 @@
 				</button>
 			{/each}
 		</div>
-	{:else if !draft && group && group.pages.length > 1}
-		<div class="flex flex-row gap-1.5" role="group">
-			{#each group.pages as { id, label, number } (id)}
-				<button
-					class="w-10 h-10 font-bold rounded-full transition-colors {id == profile.id
-						? 'bg-(--accent) text-neutral-800'
-						: 'bg-black/35 hover:bg-black/50 text-neutral-200'}"
-					on:click={() => $profileManager?.setProfile(id)}
-					title={id}
-					aria-label={label}
-					aria-pressed={id == profile.id}
-				>
-					{number}
-				</button>
-			{/each}
+	{:else if !draft && group}
+		<div class="flex flex-row gap-1.5" role="group" aria-label={$t("pages.label")}>
+			{#if group.pages.length > 1}
+				{#each group.pages as { id, name, number } (id)}
+					<button
+						class="w-10 h-10 font-bold rounded-full transition-colors {id == profile.id
+							? 'bg-(--accent) text-neutral-800'
+							: 'bg-black/35 hover:bg-black/50 text-neutral-200'}"
+						on:click={() => $profileManager?.setProfile(id)}
+						title={name}
+						aria-label="{$t('pages.n', { n: number })}, {name}"
+						aria-pressed={id == profile.id}
+					>
+						{number}
+					</button>
+				{/each}
+			{/if}
+			<button
+				bind:this={pagesButton}
+				class="flex justify-center items-center w-10 h-10 rounded-full transition-colors {editingPages
+					? 'bg-neutral-900 text-neutral-200'
+					: 'bg-black/35 hover:bg-black/50 text-neutral-200'}"
+				on:click={() => (editingPages = !editingPages)}
+				title={$t("pages.edit")}
+				aria-label={$t("pages.edit")}
+				aria-expanded={editingPages}
+			>
+				<Plus size="18" weight="bold" />
+			</button>
 		</div>
 	{/if}
 
@@ -114,4 +131,8 @@
 			<Plus size="16" weight="bold" />
 		</button>
 	</div>
+
+	{#if editingPages && group && !draft}
+		<PagesEditor {device} {group} {groups} {colours} current={profile.id} opener={pagesButton} on:close={() => (editingPages = false)} />
+	{/if}
 </div>

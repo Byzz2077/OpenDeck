@@ -68,7 +68,7 @@
 						style:box-shadow="0 0 0 3px {colour.accent}"
 					/>
 					<span class="shrink-0 w-36 font-bold leading-tight text-neutral-200" class:text-lg={!nested}>{group.name}</span>
-					{#each group.pages as { id, label } (id)}
+					{#each group.pages as { id, name } (id)}
 						<button
 							class="rounded-2xl outline-offset-3"
 							class:outline-solid={current == id}
@@ -76,7 +76,7 @@
 							style:outline-color={colour.accent}
 							on:click={() => dispatch("focus", id)}
 							on:dblclick={() => dispatch("open", id)}
-							aria-label={group.pages.length > 1 ? `${group.name}, ${label}` : group.name}
+							aria-label={group.pages.length > 1 ? `${group.name}, ${name}` : group.name}
 						>
 							<ProfilePreview {device} profile={previews[id]} cell={nested ? cell * 0.75 : cell} />
 						</button>

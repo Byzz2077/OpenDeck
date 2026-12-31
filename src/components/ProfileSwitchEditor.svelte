@@ -8,6 +8,7 @@
 	import { assistant, findDraft } from "$lib/assistant";
 	import { t } from "$lib/i18n";
 	import { parseContext } from "$lib/keyPanel";
+	import { loadPageSets, pageSets } from "$lib/pageSets";
 	import { displayName, groupProfiles } from "$lib/profileNames";
 	import { loadPreviews, profilePreviews } from "$lib/profilePreviews";
 
@@ -36,10 +37,11 @@
 	$: loadProfiles(targetId);
 	async function loadProfiles(id: string) {
 		const ids = await invoke<string[]>("get_profiles", { device: id });
+		if (!$pageSets[id]) await loadPageSets(id);
 		if (id != targetId) return;
 		// Profiles that are added by the same draft can be chosen as well.
 		const added = findDraft($assistant, context.profile)?.draft.profiles.filter((profile) => profile.new && !ids.includes(profile.target)) ?? [];
-		profiles = groupProfiles([...ids, ...added.map((profile) => profile.target)]).flatMap(({ groups }) =>
+		profiles = groupProfiles([...ids, ...added.map((profile) => profile.target)], $pageSets[id] ?? []).flatMap(({ groups }) =>
 			groups.flatMap(({ pages }) => pages.map((page) => page.id)),
 		);
 		const missing = ids.filter((profile) => !$profilePreviews[id]?.[profile]);

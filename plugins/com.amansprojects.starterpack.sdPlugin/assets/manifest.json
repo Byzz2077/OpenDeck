@@ -69,6 +69,24 @@
 			"UUID": "com.amansprojects.starterpack.switchprofile"
 		},
 		{
+			"Icon": "icons/previousPage",
+			"Name": "Previous Page",
+			"States": [{ "Image": "actionDefaultImage" }],
+			"Controllers": ["Keypad", "Encoder"],
+			"SupportedInMultiActions": true,
+			"Tooltip": "Open the previous page of a profile that has several",
+			"UUID": "com.amansprojects.starterpack.previouspage"
+		},
+		{
+			"Icon": "icons/nextPage",
+			"Name": "Next Page",
+			"States": [{ "Image": "actionDefaultImage" }],
+			"Controllers": ["Keypad", "Encoder"],
+			"SupportedInMultiActions": true,
+			"Tooltip": "Open the next page of a profile that has several",
+			"UUID": "com.amansprojects.starterpack.nextpage"
+		},
+		{
 			"Icon": "icons/deviceBrightness",
 			"Name": "Device Brightness",
 			"States": [{ "Image": "actionDefaultImage" }],

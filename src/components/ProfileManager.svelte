@@ -11,6 +11,7 @@
 	import ProfilePreview from "./ProfilePreview.svelte";
 
 	import { t } from "$lib/i18n";
+	import { loadPageSets, pageSets } from "$lib/pageSets";
 	import { groupProfiles, isHiddenProfile, type ProfileSection } from "$lib/profileNames";
 	import { loadPreviews, profilePreviews, updatePreview } from "$lib/profilePreviews";
 	import { inspectedInstance, inspectedParentAction, profileRevision } from "$lib/propertyInspector";
@@ -24,6 +25,7 @@
 	let value: string;
 	async function getProfiles(device: DeviceInfo) {
 		let profiles: string[] = await invoke("get_profiles", { device: device.id });
+		await loadPageSets(device.id);
 		folders = {};
 		for (const id of profiles) {
 			let folder = id.includes("/") ? id.split("/")[0] : "";
@@ -94,6 +96,7 @@
 			}
 		}
 		await invoke("delete_profile", { device: device.id, profile: id });
+		await loadPageSets(device.id);
 		let folder = id.includes("/") ? id.split("/")[0] : "";
 		folders[folder].splice(folders[folder].indexOf(id), 1);
 		folders = folders;
@@ -119,6 +122,7 @@
 
 		try {
 			await invoke("rename_profile", { device: device.id, oldId, newId, retain: false });
+			await loadPageSets(device.id);
 		} catch (error: any) {
 			message(error, { title: $t("profile_manager.rename.failed"), buttons: { ok: $t("dialog.ok") } });
 			console.error(error);
@@ -205,7 +209,7 @@
 	}
 
 	export let sections: ProfileSection[] = [];
-	$: sections = groupProfiles(Object.values(folders).flat());
+	$: sections = groupProfiles(Object.values(folders).flat(), $pageSets[device.id] ?? []);
 
 	// Folders are reassigned on every profile switch, so only reload everything if the list of profiles has changed.
 	let previewedIds = "";
@@ -360,7 +364,7 @@
 	</p>
 
 	<table class="w-full text-neutral-300 divide-y divide-neutral-700!">
-		{#each Object.entries(applicationProfiles).sort( (a, b) => (a[0] == "opendeck_default" ? -1 : b[0] == "opendeck_default" ? 1 : a[0].localeCompare(b[0])) ) as [appName, devices]}
+		{#each Object.entries(applicationProfiles).sort( (a, b) => (a[0] == "opendeck_default" ? -1 : b[0] == "opendeck_default" ? 1 : a[0].localeCompare(b[0])), ) as [appName, devices]}
 			{#if devices[device.id]}
 				<tr class="h-12">
 					<td>{appName == "opendeck_default" ? $t("profile_manager.default_profile") : appName}:</td>
