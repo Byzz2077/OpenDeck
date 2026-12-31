@@ -2,6 +2,10 @@ name: "test"
 
 on:
   pull_request:
+  push:
+    # Pull requests can only use caches of the branch they are for, so it needs to have one.
+    branches:
+      - main
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -34,6 +38,8 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
+          # Dependencies compile in the same way, whether the tests pass or not.
+          cache-on-failure: true
 
       - name: setup Deno
         uses: denoland/setup-deno@v1
@@ -102,6 +108,8 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
+          # Dependencies compile in the same way, whether the tests pass or not.
+          cache-on-failure: true
 
       - name: setup Deno
         uses: denoland/setup-deno@v1
