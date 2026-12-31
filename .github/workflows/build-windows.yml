@@ -2,6 +2,10 @@ name: "build (Windows)"
 
 on:
   pull_request:
+  push:
+    # Pull requests can only use caches of the branch they are for, so it needs to have one.
+    branches:
+      - main
   workflow_dispatch:
   workflow_call:
     inputs:
