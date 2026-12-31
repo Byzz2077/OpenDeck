@@ -132,6 +132,11 @@ pub struct ActionState {
 	// Note: this is not a real manifest property; it is only used internally.
 	#[serde(alias = "ImageOverride")]
 	pub image_override: Option<String>,
+	/// What the plugin wants to be shown on top of `image_override`, such as a badge. Plugins set this again whenever the action
+	/// appears, so it is not saved.
+	// Note: this is not a real manifest property; it is only used internally.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub image_overlay: Option<String>,
 	// Note: this is not a real manifest property; it is only used internally.
 	#[serde(alias = "ImageScale")]
 	pub image_scale: u8,
@@ -172,6 +177,7 @@ impl Default for ActionState {
 		Self {
 			image: "actionDefaultImage".to_owned(),
 			image_override: None,
+			image_overlay: None,
 			image_scale: 100,
 			background_colour: "#000000".to_owned(),
 			name: String::new(),

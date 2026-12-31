@@ -135,6 +135,7 @@ Auto-switching: `application_watcher.rs` polls active window every 250ms, trigge
 
 **Button press**: `elgato.rs` → `outbound::keypad::key_down()` → WebSocket → Plugin's `key_down` handler
 **Set image**: Plugin sends `setImage` → `inbound::states::set_image()` → `elgato::update_image()` → Device hardware
+**Overlay**: Optional `overlay` in payload of `setImage` = image drawn on top of picture chosen by user (`image_override`), ignored otherwise. Not saved, plugins resend on `willAppear`.
 **Property inspector**: User edits in iframe → `sendToPlugin` → Plugin updates → `setSettings` → Profile saved
 
 ## Integration Points

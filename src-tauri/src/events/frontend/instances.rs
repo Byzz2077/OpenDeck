@@ -95,6 +95,7 @@ fn keep_look(from: &ActionInstance, to: &mut ActionInstance) {
 			*state = ActionState {
 				image: state.image.clone(),
 				image_override: state.image_override.clone(),
+				image_overlay: state.image_overlay.clone(),
 				image_scale: state.image_scale,
 				background_colour: state.background_colour.clone(),
 				name: state.name.clone(),

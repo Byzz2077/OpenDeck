@@ -174,6 +174,14 @@ export async function renderImage(
 		if (!(error instanceof Event)) console.error(error);
 		showAlert = true;
 	}
+	let badge: HTMLImageElement | undefined;
+	if (state.image_override && state.image_overlay) {
+		try {
+			badge = await loadImage(getImage(state.image_overlay, undefined));
+		} catch {
+			console.error("Could not read the overlay of a plugin");
+		}
+	}
 	const symbols: HTMLImageElement[] = [];
 	if (showOk) symbols.push(await loadImage("/ok.png"));
 	if (showAlert) symbols.push(await loadImage("/alert.png"));
@@ -185,6 +193,7 @@ export async function renderImage(
 	const overlay = createCanvas(width, height);
 	const overlayContext = overlay.getContext("2d")!;
 	rotated(overlayContext, rotation, () => {
+		if (badge) overlayContext.drawImage(badge, 0, 0, width, height);
 		if (state.show) drawText(overlayContext, state);
 		for (const symbol of symbols) overlayContext.drawImage(symbol, 0, 0, width, height);
 	});
@@ -210,7 +219,7 @@ export async function renderImage(
 		const animation = animated
 			? {
 					source: state.image_override,
-					overlay: (state.show && (state.text_override || state.text)) || symbols.length ? overlay.toDataURL() : null,
+					overlay: badge || (state.show && (state.text_override || state.text)) || symbols.length ? overlay.toDataURL() : null,
 					background: state.background_colour,
 					scale: Math.max(10, state.image_scale || 100),
 					rotation,
