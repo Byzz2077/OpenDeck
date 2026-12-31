@@ -64,6 +64,13 @@ pub async fn read_image_file(path: String) -> Result<String, Error> {
 	image_data_url(std::path::Path::new(&path))
 }
 
+/// Prepares a picture that a key should play, as a data URL. Returns nothing if it does not move.
+#[command]
+pub async fn import_animation(image: String) -> Result<Option<String>, Error> {
+	let animation = tokio::task::spawn_blocking(move || crate::animations::import(&image)).await.map_err(anyhow::Error::from)?;
+	Ok(animation?)
+}
+
 pub fn image_data_url(file_path: &std::path::Path) -> Result<String, Error> {
 	use base64::Engine;
 

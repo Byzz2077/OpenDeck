@@ -87,7 +87,7 @@
 	"instance_editor.image": "Bild ändern",
 	"instance_editor.image.choose": "Datei wählen",
 	"instance_editor.image.default": "Zurücksetzen",
-	"instance_editor.image.hint": "Du kannst ein Bild auch auf die Taste ziehen.",
+	"instance_editor.image.hint": "Du kannst ein Bild auch auf die Taste ziehen. GIFs und animierte WebP-Bilder werden abgespielt.",
 	"instance_editor.image.scale": "Bildgröße",
 	"instance_editor.image.scale.decrease": "Bildgröße verringern",
 	"instance_editor.image.scale.increase": "Bildgröße vergrößern",

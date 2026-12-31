@@ -4,7 +4,7 @@ use crate::encoder_layouts::generate_encoder_image;
 use crate::plugins::{DEVICE_NAMESPACES, info_param::DeviceInfo};
 
 use base64::Engine;
-use image::ImageFormat;
+use image::{DynamicImage, ImageFormat};
 use serde::Serialize;
 use std::io::Cursor;
 
@@ -48,10 +48,11 @@ struct SetImageEvent {
 	image: Option<String>,
 }
 
-pub async fn update_image(context: crate::shared::Context, image: Option<String>) -> Result<(), anyhow::Error> {
+/// Sends an image to a device. Use `animations::show` to replace what a slot shows.
+pub async fn send_image(context: &crate::shared::Context, image: Option<String>) -> Result<(), anyhow::Error> {
 	if let Some(plugin) = DEVICE_NAMESPACES.read().await.get(&context.device[..2]) {
 		let image = match (context.controller.as_str(), image) {
-			("Encoder", Some(img)) => Some(to_encoder_jpeg_data_uri(&context, &img).await?),
+			("Encoder", Some(img)) => Some(to_encoder_jpeg_data_uri(context, &img).await?),
 			(_, img) => img,
 		};
 
@@ -59,18 +60,29 @@ pub async fn update_image(context: crate::shared::Context, image: Option<String>
 			plugin,
 			&SetImageEvent {
 				event: "setImage",
-				device: context.device,
-				controller: Some(context.controller),
+				device: context.device.clone(),
+				controller: Some(context.controller.clone()),
 				position: Some(context.position),
 				image,
 			},
 		)
 		.await?;
 	} else if context.device.starts_with("sd-") {
-		crate::elgato::update_image(&context, image.as_deref()).await?;
+		crate::elgato::update_image(context, image.as_deref()).await?;
 	}
 
 	Ok(())
+}
+
+/// Sends a frame of the animated picture of a key to a device.
+pub async fn send_frame(context: &crate::shared::Context, frame: DynamicImage) -> Result<(), anyhow::Error> {
+	let plugin = DEVICE_NAMESPACES.read().await.get(&context.device[..2]).cloned();
+	match plugin {
+		// Messages for plugins that are not running are kept until they are, which would be too much for frames.
+		Some(plugin) if !crate::events::registered_plugins().await.contains(&plugin) => Ok(()),
+		Some(_) => send_image(context, Some(crate::animations::to_jpeg_data_url(&frame)?)).await,
+		None => crate::elgato::update_key(context, frame).await,
+	}
 }
 
 async fn to_encoder_jpeg_data_uri(context: &crate::shared::Context, image: &str) -> Result<String, anyhow::Error> {

@@ -1,5 +1,6 @@
 use super::Error;
 
+use crate::animations::Animation;
 use crate::assistant::drafts::note_user_edit;
 use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context, config_dir};
 use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_profile_now};
@@ -371,8 +372,8 @@ pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_
 	Ok(parent_settings)
 }
 
-/// The latest image of each slot that has been shown, so that a profile can be shown again before the window has drawn it.
-static LATEST_IMAGES: LazyLock<DashMap<Context, String>> = LazyLock::new(DashMap::new);
+/// The latest image of each slot that has been shown and its animation, so that a profile can be shown again before the window has drawn it.
+static LATEST_IMAGES: LazyLock<DashMap<Context, (String, Option<Animation>)>> = LazyLock::new(DashMap::new);
 
 /// Shows a profile that was just selected, as far as its images are known. The window draws the rest, and anything that has changed.
 /// Slots without a known image keep the previous one until then, as clearing them first would make the device flicker.
@@ -386,9 +387,12 @@ pub async fn show_latest_images(profile: &crate::shared::Profile, device: &str) 
 				controller: controller.to_owned(),
 				position: position as u8,
 			};
-			let image = LATEST_IMAGES.get(&context).map(|image| image.clone());
-			if instance.is_none() || image.is_some() {
-				send_image(context, image.filter(|_| instance.is_some())).await;
+			let latest = LATEST_IMAGES.get(&context).map(|latest| latest.clone()).filter(|_| instance.is_some());
+			if instance.is_none() || latest.is_some() {
+				let (image, animation) = latest.unzip();
+				send_image(context, image, animation.flatten()).await;
+			} else {
+				crate::animations::stop(&context).await;
 			}
 		}
 	}
@@ -401,21 +405,21 @@ pub fn forget_images(device: &str, profile: &str) {
 
 /// Shows an image on the device. Temporary ones, such as those of pressed keys, are not shown again later.
 #[command]
-pub async fn update_image(context: Context, image: Option<String>, temporary: bool) {
+pub async fn update_image(context: Context, image: Option<String>, animation: Option<Animation>, temporary: bool) {
 	match &image {
-		Some(image) if !temporary => drop(LATEST_IMAGES.insert(context.clone(), image.clone())),
+		Some(image) if !temporary => drop(LATEST_IMAGES.insert(context.clone(), (image.clone(), animation.clone()))),
 		Some(_) => (),
 		None => drop(LATEST_IMAGES.remove(&context)),
 	}
-	send_image(context, image).await;
+	send_image(context, image, animation).await;
 }
 
-async fn send_image(context: Context, image: Option<String>) {
+async fn send_image(context: Context, image: Option<String>, animation: Option<Animation>) {
 	if Some(&context.profile) != crate::store::profiles::DEVICE_STORES.write().await.get_selected_profile(&context.device).ok().as_ref() {
 		return;
 	}
 
-	if let Err(error) = crate::events::outbound::devices::update_image(context, image).await {
+	if let Err(error) = crate::animations::show(context, image, animation).await {
 		log::warn!("Failed to update device image: {}", error);
 	}
 }
