@@ -200,12 +200,20 @@ pub async fn init_webserver(prefix: PathBuf) {
 				response.add_header(content_type);
 				let _ = request.respond(response);
 			} else {
+				let is_animation = url.contains("-animation-");
 				let mut response = Response::from_file(match tokio::fs::File::open(url).await {
 					Ok(file) => file.into_std().await,
 					Err(_) => continue,
 				});
 				response.add_header(access_control_allow_origin);
 				response.add_header(content_type);
+				if is_animation {
+					// They have a hash in their name, so they never change.
+					response.add_header(Header {
+						field: "Cache-Control".parse().unwrap(),
+						value: "max-age=31536000, immutable".parse().unwrap(),
+					});
+				}
 				let _ = request.respond(response);
 			}
 		}

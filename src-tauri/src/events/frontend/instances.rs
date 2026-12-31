@@ -2,10 +2,10 @@ use super::Error;
 
 use crate::animations::Animation;
 use crate::assistant::drafts::note_user_edit;
-use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context, config_dir};
-use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_profile_now};
+use crate::pictures;
+use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context};
+use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_profile, save_profile_now};
 
-use std::path::Path;
 use std::sync::LazyLock;
 
 use dashmap::DashMap;
@@ -84,16 +84,10 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 
 /// Copies the picture and title that the user has chosen, along with how they are shown.
 fn keep_look(from: &ActionInstance, to: &mut ActionInstance) {
-	let images_dir = instance_images_dir(&from.context);
 	for (index, state) in to.states.iter_mut().enumerate() {
 		let Some(old) = from.states.get(index).or(from.states.last()) else { return };
-		if let Some(image) = &old.image_override {
-			// The file belongs to the previous instance, and is written again once the new one is saved.
-			state.image_override = if Path::new(image).starts_with(&images_dir) {
-				super::image_data_url(Path::new(image)).ok()
-			} else {
-				Some(image.clone())
-			};
+		if old.image_override.is_some() {
+			state.image_override = old.image_override.clone();
 			state.image_scale = old.image_scale;
 			state.background_colour = old.background_colour.clone();
 		}
@@ -121,10 +115,12 @@ pub async fn replace_instance(app: AppHandle, action: Action, context: Context) 
 	let Some(old) = get_slot(&context, &acquire_locks().await).await?.clone() else {
 		return create_instance(app, action, context).await;
 	};
-	// The files of the look have to be read before the instance they belong to is removed.
+	// The files of the look have to be copied before the instance they belong to is removed.
 	let mut look = old.clone();
 	look.states = action.states.clone();
+	look.children = None;
 	keep_look(&old, &mut look);
+	pictures::detach(&mut look);
 
 	remove_instance(old.context.clone()).await?;
 	if create_instance(app, action, context.clone()).await?.is_none() {
@@ -135,20 +131,10 @@ pub async fn replace_instance(app: AppHandle, action: Action, context: Context) 
 	let slot = get_slot_mut(&context, &mut locks).await?;
 	if let Some(instance) = slot {
 		// The plugin may have changed the state in the meantime, so only the chosen parts are replaced.
-		look.context = instance.context.clone();
 		keep_look(&look, instance);
 	}
-	let slot = slot.clone();
 	save_profile_now(&context.device, &mut locks).await?;
-	Ok(slot)
-}
-
-fn instance_images_dir(context: &ActionContext) -> std::path::PathBuf {
-	config_dir()
-		.join("images")
-		.join(&context.device)
-		.join(&context.profile)
-		.join(format!("{}.{}.{}", context.controller, context.position, context.index))
+	Ok(get_slot_mut(&context, &mut locks).await?.clone())
 }
 
 #[command]
@@ -171,38 +157,16 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 	let Some(mut new) = src.clone() else {
 		return Ok(None);
 	};
-	new.context = ActionContext::from_context(destination.clone(), 0);
+	pictures::relocate(&mut new, ActionContext::from_context(destination.clone(), 0));
 	if let Some(children) = &mut new.children {
 		for (index, instance) in children.iter_mut().enumerate() {
-			instance.context = ActionContext::from_context(destination.clone(), index as u16 + 1);
+			pictures::relocate(instance, ActionContext::from_context(destination.clone(), index as u16 + 1));
 			for (i, state) in instance.states.iter_mut().enumerate() {
 				if !instance.action.states[i].image.is_empty() {
 					state.image = instance.action.states[i].image.clone();
 				} else {
 					state.image = instance.action.icon.clone();
 				}
-			}
-		}
-	}
-
-	let old_dir = instance_images_dir(&src.as_ref().unwrap().context);
-	let new_dir = instance_images_dir(&new.context);
-	let _ = tokio::fs::create_dir_all(&new_dir).await;
-	if let Ok(files) = old_dir.read_dir() {
-		for file in files.flatten() {
-			let _ = tokio::fs::copy(file.path(), new_dir.join(file.file_name())).await;
-		}
-	}
-	for state in new.states.iter_mut() {
-		let path = std::path::Path::new(&state.image);
-		if path.starts_with(&old_dir) {
-			state.image = new_dir.join(path.strip_prefix(&old_dir).unwrap()).to_string_lossy().into_owned();
-		}
-
-		if let Some(image_override) = state.image_override.as_mut() {
-			let override_path = std::path::Path::new(image_override);
-			if override_path.starts_with(&old_dir) {
-				*image_override = new_dir.join(override_path.strip_prefix(&old_dir).unwrap()).to_string_lossy().into_owned();
 			}
 		}
 	}
@@ -219,10 +183,10 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 			if let Some(children) = &old.children {
 				for child in children {
 					let _ = crate::events::outbound::will_appear::will_disappear(child, false).await;
-					let _ = remove_dir_all(instance_images_dir(&child.context)).await;
+					let _ = remove_dir_all(pictures::directory(&child.context)).await;
 				}
 			}
-			let _ = remove_dir_all(instance_images_dir(&old.context)).await;
+			let _ = remove_dir_all(pictures::directory(&old.context)).await;
 		}
 		*src = None;
 	}
@@ -253,17 +217,17 @@ pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
 		if let Some(children) = &instance.children {
 			for child in children {
 				let _ = crate::events::outbound::will_appear::will_disappear(child, true).await;
-				let _ = remove_dir_all(instance_images_dir(&child.context)).await;
+				let _ = remove_dir_all(pictures::directory(&child.context)).await;
 			}
 		}
-		let _ = remove_dir_all(instance_images_dir(&instance.context)).await;
+		let _ = remove_dir_all(pictures::directory(&instance.context)).await;
 		*slot = None;
 	} else {
 		let children = instance.children.as_mut().unwrap();
 		for (index, child) in children.iter().enumerate() {
 			if child.context == context {
 				let _ = crate::events::outbound::will_appear::will_disappear(child, true).await;
-				let _ = remove_dir_all(instance_images_dir(&child.context)).await;
+				let _ = remove_dir_all(pictures::directory(&child.context)).await;
 				children.remove(index);
 
 				if instance.action.uuid == "opendeck.multiaction"
@@ -321,11 +285,43 @@ pub async fn set_state(context: ActionContext, index: u16, state: ActionState) -
 	let mut locks = acquire_locks_mut().await;
 	note_user_edit(&(&context).into());
 	let reference = get_instance_mut(&context, &mut locks).await?.unwrap();
-	reference.states[index as usize] = state;
+	let current = std::mem::replace(&mut reference.states[index as usize], state).image_override;
+	let image = &mut reference.states[index as usize].image_override;
+	if *image != current && image.as_ref().is_some_and(|image| pictures::is_missing(&context, image)) {
+		// The picture was replaced right before this change was made, so the change does not know about it.
+		*image = current;
+	}
 	let clone = reference.clone();
 	save_profile_now(&context.device, &mut locks).await?;
+	if let Some(instance) = get_instance_mut(&context, &mut locks).await? {
+		pictures::remove_unused(instance);
+	}
 	crate::events::outbound::states::title_parameters_did_change(&clone, index).await?;
 	Ok(())
+}
+
+/// Use an animated picture for a state of an instance. Returns false if the picture does not move.
+#[command]
+pub async fn set_animated_picture(app: AppHandle, context: ActionContext, index: u16, image: String) -> Result<bool, Error> {
+	let animation = tokio::task::spawn_blocking(move || pictures::import_animation(&pictures::decode_data_url(&image)?, index as usize));
+	let Some(animation) = animation.await.map_err(anyhow::Error::from)?? else {
+		return Ok(false);
+	};
+
+	let mut locks = acquire_locks_mut().await;
+	// This can take a while, so the instance may have been removed in the meantime.
+	let Some(state) = get_instance_mut(&context, &mut locks).await?.and_then(|instance| instance.states.get_mut(index as usize)) else {
+		pictures::discard(&animation);
+		return Ok(true);
+	};
+	state.image_override = Some(animation.to_string_lossy().into_owned());
+	note_user_edit(&(&context).into());
+	save_profile(&context.device, &context.profile, &mut locks).await?;
+	if let Some(instance) = get_instance_mut(&context, &mut locks).await? {
+		pictures::remove_unused(instance);
+	}
+	update_state(&app, context, &mut locks).await?;
+	Ok(true)
 }
 
 /// Change the settings of an instance from the app, for actions that it provides an editor for.

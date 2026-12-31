@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod animated_pictures;
 mod animations;
 mod application_watcher;
 mod assistant;
@@ -8,6 +9,7 @@ mod device_sleep;
 mod elgato;
 mod encoder_layouts;
 mod events;
+mod pictures;
 mod plugins;
 mod power_events;
 mod shared;
@@ -87,7 +89,6 @@ async fn main() {
 			frontend::restart,
 			frontend::get_devices,
 			frontend::read_image_file,
-			frontend::import_animation,
 			frontend::get_port_base,
 			frontend::get_categories,
 			frontend::get_localisations,
@@ -101,6 +102,7 @@ async fn main() {
 			frontend::instances::replace_instance,
 			frontend::instances::remove_instance,
 			frontend::instances::set_state,
+			frontend::instances::set_animated_picture,
 			frontend::instances::set_instance_settings,
 			frontend::instances::set_child_delay,
 			frontend::instances::update_image,
@@ -258,6 +260,7 @@ If you have already donated, thank you so much for your support!"#,
 				}
 			});
 
+			pictures::clean_up();
 			plugins::initialise_plugins();
 			application_watcher::init_application_watcher();
 			device_sleep::init_device_sleep();

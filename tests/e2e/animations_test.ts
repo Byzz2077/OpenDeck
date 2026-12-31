@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type App, DEVICE, ECHO, savedInstance, sleep, test, until } from "./harness.ts";
+import { type App, DEVICE, ECHO, OPEN_URL, savedInstance, sleep, test, until } from "./harness.ts";
 
 const profiles = {
 	Default: { 0: savedInstance("Keypad.0", ECHO), 1: savedInstance("Keypad.1", ECHO) },
@@ -91,7 +91,9 @@ test("Keys play animated pictures", { profiles }, async (app) => {
 	assert.deepEqual(await plays(app, 0), titled);
 
 	// The file is used after a restart.
-	await until("the picture is saved", () => app.read(`profiles/${DEVICE}/Default.json`).keys[0].states[0].image_override == "0-user.gif");
+	await until("the picture is saved", () =>
+		/^0-animation-[0-9a-f]{16}\.webp$/.test(app.read(`profiles/${DEVICE}/Default.json`).keys[0].states[0].image_override),
+	);
 	await app.stop();
 	await app.start();
 	await plays(app, 0);
@@ -119,3 +121,91 @@ test("Animated pictures can be replaced by still ones", { profiles }, async (app
 	await isStill(app, 0);
 	assert.equal(deck.image(0), before);
 });
+
+/** The file of the animation that a key of a saved profile has. */
+const animation = (app: App, position: number, profile = "Default") => {
+	const folder = `images/${DEVICE}/${profile}/Keypad.${position}.0`;
+	const files = app.files(folder).filter((name) => name.includes("-animation-"));
+	if (files.length != 2 || !files[0].endsWith(".png") || !files[1].endsWith(".webp")) return null;
+	const file = files[1];
+	const saved = app.read(`profiles/${DEVICE}/${profile}.json`).keys[position]?.states[0].image_override;
+	return saved == file ? { file, path: `${app.config}/${folder}/${file}` } : null;
+};
+
+const invoke = (app: App, command: string, args: { [name: string]: unknown }) =>
+	app.script("window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])", command, args as never);
+
+test("Animated pictures are written once and stay with their key", { profiles, settings: { assistant: true } }, async (app) => {
+	const { deck } = app;
+	await until("the key has an image", () => deck.image(0));
+	await app.selectKey(0);
+	await choosePicture(app, "blinking.gif", "image/gif", blinking(100));
+	const { file, path } = await until("the picture is saved", () => animation(app, 0));
+	assert.deepEqual(app.files("images/.temporary"), []);
+
+	// Other changes do not touch the file.
+	const written = Deno.statSync(path).mtime!.getTime();
+	for (const title of ["One", "Two"]) {
+		await app.setTitle(title);
+		await until("the title is saved", () => app.read(`profiles/${DEVICE}/Default.json`).keys[0].states[0].text_override == title);
+	}
+	assert.equal(Deno.statSync(path).mtime!.getTime(), written);
+	assert.equal(animation(app, 0)?.file, file);
+
+	// Another picture takes its place.
+	await choosePicture(app, "slower.gif", "image/gif", blinking(200));
+	const slower = await until("the new picture is saved", () => {
+		const saved = animation(app, 0);
+		return saved && saved.file != file ? saved.file : null;
+	});
+	await plays(app, 0);
+
+	// The picture is kept if the key does something else.
+	await app.click("Change picture");
+	await app.click("Change");
+	await app.click("Open URL", "[role=option]");
+	await until("the action is saved", () => app.read(`profiles/${DEVICE}/Default.json`).keys[0]?.action.uuid == OPEN_URL);
+	await until("the picture is still there", () => animation(app, 0)?.file == slower);
+	await plays(app, 0);
+
+	// It is copied and moved along with the key.
+	const context = (position: number) => ({ device: DEVICE, profile: "Default", controller: "Keypad", position });
+	await invoke(app, "move_instance", { source: context(0), destination: context(2), retain: true });
+	await until("the key is copied", () => animation(app, 2)?.file == slower);
+	await invoke(app, "move_instance", { source: context(0), destination: context(3), retain: false });
+	await until("the key is moved", () => animation(app, 3)?.file == slower && animation(app, 0) == null);
+	assert.deepEqual(app.files(`images/${DEVICE}/Default/Keypad.0.0`), []);
+
+	// An assistant can copy it, and so can a renamed profile.
+	const ai = await app.connectAi();
+	const { draft } = await ai.use("create_draft", { title: "Copy" });
+	await ai.use("edit_draft", { draft, profile: "Default", keys: [{ slot: "key 5", copy_from: { slot: "key 4" } }] });
+	assert.equal(animation(app, 4, `~draft-${draft}/1`)?.file, slower);
+	assert.deepEqual(app.files("images/.temporary"), []);
+
+	await app.click("Other");
+	await until("the other profile is shown", () => deck.image(2) == null);
+	await invoke(app, "rename_profile", { device: DEVICE, oldId: "Default", newId: "Renamed", retain: false });
+	await until("the profile is renamed", () => animation(app, 2, "Renamed")?.file == slower);
+	assert.deepEqual(app.files(`images/${DEVICE}/Default`), []);
+});
+
+test(
+	"Animations from earlier versions still play",
+	{
+		profiles: {
+			Default: { 0: { ...savedInstance("Keypad.0", ECHO), states: [{ ...savedInstance("Keypad.0", ECHO).states[0], image_override: "0-user.gif" }] } },
+		},
+	},
+	async (app) => {
+		const folder = `${app.config}/images/${DEVICE}/Default/Keypad.0.0`;
+		Deno.mkdirSync(folder, { recursive: true });
+		Deno.writeFileSync(
+			`${folder}/0-user.gif`,
+			Uint8Array.from(atob(blinking(100)), (character) => character.charCodeAt(0)),
+		);
+		await app.stop();
+		await app.start();
+		await plays(app, 0);
+	},
+);
