@@ -195,7 +195,12 @@ export class AiApp {
 	}
 }
 
-type Options = { settings?: Json; profiles?: { [id: string]: { [position: number]: Json } } };
+type Options = {
+	settings?: Json;
+	profiles?: { [id: string]: { [position: number]: Json } };
+	/** Other files of the configuration. */
+	files?: { [path: string]: Json };
+};
 
 export class App {
 	readonly home = Deno.makeTempDirSync({ prefix: "opendeck-test-" });
@@ -207,7 +212,7 @@ export class App {
 	#session = "";
 	#ai: AiApp[] = [];
 
-	constructor({ settings = {}, profiles = {} }: Options) {
+	constructor({ settings = {}, profiles = {}, files = {} }: Options) {
 		const plugin = `${this.config}/plugins/test.sdPlugin`;
 		Deno.mkdirSync(plugin, { recursive: true });
 		for (const { name } of Deno.readDirSync(`${ROOT}tests/e2e/plugin`)) Deno.copyFileSync(`${ROOT}tests/e2e/plugin/${name}`, `${plugin}/${name}`);
@@ -219,6 +224,7 @@ export class App {
 		for (const [id, keys] of Object.entries(profiles)) {
 			this.write(`profiles/${DEVICE}/${id}.json`, { keys: Array.from({ length: 10 }, (_, i) => keys[i] ?? null), sliders: [], infobars: [null] });
 		}
+		for (const [path, contents] of Object.entries(files)) this.write(path, contents);
 	}
 
 	read(path: string): Json {

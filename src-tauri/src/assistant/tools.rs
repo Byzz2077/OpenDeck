@@ -27,7 +27,7 @@ const SMALL_CHANGE: usize = 2;
 pub const INSTRUCTIONS: &str = "OpenDeck controls Stream Deck devices: grids of keys that each run an action. Actions come from plugins, and keys are grouped in profiles.
 
 You never change the user's keys directly. Changes go into a draft, which the user can open, try on the device, adjust, and then accept or deny in OpenDeck:
-1. get_decks and get_profile show what there is. Look for free keys, and match the style of the existing ones.
+1. get_decks and get_profile show what there is. Profiles are given by their IDs. If the user calls one differently, that is in \"names\": use it when you talk to the user. Look for free keys, and match the style of the existing ones.
 2. find_actions and get_action show what a key can do, and which settings an action takes. Do not guess settings.
 3. create_draft, then edit_draft as often as needed.
 4. submit_draft once it is finished, and tell the user that it is waiting in the Assistant tab.
@@ -146,7 +146,8 @@ pub async fn call(client: &str, tool: &str, arguments: Value) -> Result<String> 
 			let arguments: Arguments = read(arguments)?;
 			let device = find_device(arguments.device)?;
 			visible(&arguments.profile)?;
-			let profile = acquire_locks().await.profile_stores.read_profile(&device, &arguments.profile)?;
+			let profile = find_profile(&device, &arguments.profile).await?;
+			let profile = acquire_locks().await.profile_stores.read_profile(&device, &profile)?;
 			describe_profile(&profile, &device)
 		}
 		"find_actions" => {
@@ -254,6 +255,12 @@ fn find_device(id: Option<String>) -> Result<DeviceInfo> {
 		None if devices.is_empty() => bail!("no device is connected"),
 		None => bail!("several devices are connected, so the device has to be given"),
 	}
+}
+
+/// The ID of a profile that is given by its ID or its name. Returns unknown ones as they are.
+async fn find_profile(device: &DeviceInfo, profile: &str) -> Result<String> {
+	let profiles = acquire_locks_mut().await.device_stores.get_profiles(&device.id)?;
+	Ok(profiles.find(profile).unwrap_or(profile).to_owned())
 }
 
 fn visible(profile: &str) -> Result<()> {
@@ -396,6 +403,11 @@ async fn get_decks() -> Result<Value> {
 	let mut decks = vec![];
 	for device in DEVICES.iter().map(|device| device.clone()).collect::<Vec<_>>() {
 		let shown = locks.device_stores.get_selected_profile(&device.id)?;
+		let profiles = locks.device_stores.get_profiles(&device.id)?;
+		let ids = profiles.0.iter().flat_map(|profile| &profile.pages).map(|page| page.id.clone()).collect::<Vec<_>>();
+		// Most of them are called like their ID.
+		let names = profiles.0.iter().flat_map(|profile| profile.pages.iter().map(|page| (page.id.clone(), profile.name_of(&page.id))));
+		let names = names.filter(|(id, name)| id.replace('_', " ").to_lowercase() != name.to_lowercase()).collect::<BTreeMap<_, _>>();
 		decks.push(json!({
 			"device": device.id,
 			"name": device.name,
@@ -404,7 +416,8 @@ async fn get_decks() -> Result<Value> {
 			"touch_points": device.touchpoints,
 			"dials": device.encoders,
 			"infobars": device.infobars,
-			"profiles": get_device_profiles(&device.id)?.into_iter().filter(|profile| !is_hidden_profile(profile)).collect::<Vec<_>>(),
+			"profiles": ids,
+			"names": names,
 			"shown": if is_hidden_profile(&shown) { "a draft".to_owned() } else { shown },
 		}));
 	}
@@ -772,8 +785,8 @@ async fn edit_instance(edit: &KeyEdit, context: &SlotContext, mut instance: Opti
 async fn edit_draft(arguments: EditArguments) -> Result<Value> {
 	let draft = open_draft(arguments.draft)?;
 	let device = find_device(Some(draft.device.clone()))?;
-	let target = arguments.profile.trim();
-	let known = draft.profiles.iter().any(|profile| profile.target == target);
+	let target = &find_profile(&device, arguments.profile.trim()).await?;
+	let known = draft.profiles.iter().any(|profile| &profile.target == target);
 	if !known && !drafts::profile_exists(&device.id, target) {
 		if !arguments.new_profile {
 			bail!("there is no profile {target}. Set new_profile to add it.");
@@ -785,7 +798,7 @@ async fn edit_draft(arguments: EditArguments) -> Result<Value> {
 	visible(target)?;
 
 	let slots = arguments.keys.iter().map(|edit| parse_slot(&edit.slot, &device)).collect::<Result<Vec<_>>>()?;
-	if let Some(profile) = draft.profiles.iter().find(|profile| profile.target == target) {
+	if let Some(profile) = draft.profiles.iter().find(|profile| &profile.target == target) {
 		let adjusted = slots.iter().filter(|slot| profile.unread.contains(slot)).map(|slot| describe_slot(slot, &device)).collect::<Vec<_>>();
 		if !adjusted.is_empty() {
 			bail!("the user has adjusted {} in this draft. Use get_draft to see it first.", adjusted.join(", "));
@@ -833,6 +846,10 @@ async fn edit_draft(arguments: EditArguments) -> Result<Value> {
 
 /// Get what an edit starts from: another key if it is copied, or else what is there already.
 async fn read_slot(edit: &KeyEdit, context: &SlotContext, draft: &Draft, profile: &DraftProfile, device: &DeviceInfo) -> Result<Option<ActionInstance>> {
+	let source_profile = match edit.copy_from.as_ref().and_then(|source| source.profile.as_ref()) {
+		Some(target) => Some(find_profile(device, target).await?),
+		None => None,
+	};
 	let locks = acquire_locks().await;
 	if let Some(source) = &edit.copy_from {
 		let slot = parse_slot(&source.slot, device)?;
@@ -840,7 +857,7 @@ async fn read_slot(edit: &KeyEdit, context: &SlotContext, draft: &Draft, profile
 			bail!("a {} cannot be copied to a {}", slot.controller, context.controller);
 		}
 		// Prefer the version in the draft, as it may have been changed already.
-		let id = match &source.profile {
+		let id = match &source_profile {
 			None => profile.id.clone(),
 			Some(target) => {
 				visible(target)?;

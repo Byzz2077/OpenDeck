@@ -4,6 +4,7 @@
 
 	import ProfilePreview from "./ProfilePreview.svelte";
 
+	import { t } from "$lib/i18n";
 	import { groupColour, type GroupColours } from "$lib/profileColours";
 	import type { ProfileBranch, ProfileLink } from "$lib/profileLinks";
 	import { getImage } from "$lib/rendererHelper";
@@ -68,7 +69,7 @@
 						style:box-shadow="0 0 0 3px {colour.accent}"
 					/>
 					<span class="shrink-0 w-36 font-bold leading-tight text-neutral-200" class:text-lg={!nested}>{group.name}</span>
-					{#each group.pages as { id, name } (id)}
+					{#each group.pages as { id, number } (id)}
 						<button
 							class="rounded-2xl outline-offset-3"
 							class:outline-solid={current == id}
@@ -76,7 +77,7 @@
 							style:outline-color={colour.accent}
 							on:click={() => dispatch("focus", id)}
 							on:dblclick={() => dispatch("open", id)}
-							aria-label={group.pages.length > 1 ? `${group.name}, ${name}` : group.name}
+							aria-label={group.pages.length > 1 ? `${group.name}, ${$t("pages.n", { n: number })}` : group.name}
 						>
 							<ProfilePreview {device} profile={previews[id]} cell={nested ? cell * 0.75 : cell} />
 						</button>

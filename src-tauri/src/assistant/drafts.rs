@@ -209,16 +209,6 @@ pub fn note_user_edit(context: &Context) {
 	}
 }
 
-pub fn note_rename(device: &str, old_id: &str, new_id: &str) {
-	let mut store = DRAFTS.lock().unwrap();
-	for draft in store.value.drafts.iter_mut().filter(|draft| draft.device == device) {
-		for profile in draft.profiles.iter_mut().filter(|profile| profile.target == old_id) {
-			profile.target = new_id.to_owned();
-		}
-	}
-	save(store);
-}
-
 /// The profile to open when a key in a draft opens another profile, so that links between the profiles of a draft can be tried.
 pub fn resolve_link(device: &str, selected: &str, target: &str) -> Option<String> {
 	if !is_hidden_profile(selected) {
@@ -280,7 +270,7 @@ pub async fn open_profile(draft: &Draft, target: &str) -> Result<DraftProfile> {
 		// The file is copied, so it has to be up to date.
 		locks.profile_stores.get_profile_store_mut(&device, target).await?;
 		save_profile(&device.id, target, &mut locks).await?;
-		locks.profile_stores.rename_profile(&device, target, &profile.id, true).await?;
+		locks.profile_stores.copy_profile(&device, target, &profile.id).await?;
 	}
 	drop(locks);
 

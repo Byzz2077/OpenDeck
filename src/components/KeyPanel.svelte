@@ -12,6 +12,7 @@
 
 	import { t } from "$lib/i18n";
 	import { actionCategories, describeSlot, keyPanelMode, LOOK_TARGET, parseContext, slotsOf } from "$lib/keyPanel";
+	import { PROFILE_SWITCH } from "$lib/profileLinks";
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
 	import { getImage } from "$lib/rendererHelper";
 	import { localisations } from "$lib/settings";
@@ -24,9 +25,6 @@
 	export let profile: Profile | undefined;
 
 	const dispatch = createEventDispatcher<{ add: { action: Action; destination: Context | null } }>();
-
-	/** Every other action is edited in the property inspector of its plugin. */
-	const PROFILE_SWITCH = "com.amansprojects.starterpack.switchprofile";
 
 	$: inspected = $inspectedInstance ?? $inspectedParentAction;
 	$: selected = inspected ? parseContext(inspected) : null;
@@ -48,6 +46,7 @@
 	$: place = selected && device ? describeSlot(selected.context, device, $t) : "";
 	$: name = instance ? ($localisations?.[instance.action.plugin]?.[instance.action.uuid]?.Name ?? instance.action.name) : "";
 	$: category = instance ? ($actionCategories[instance.action.uuid] ?? "") : "";
+	// Every other action is edited in the property inspector of its plugin.
 	$: ownEditor = instance?.action.uuid == PROFILE_SWITCH;
 </script>
 

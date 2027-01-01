@@ -1,12 +1,15 @@
 import type { ActionInstance } from "./ActionInstance.ts";
 import type { Profile } from "./Profile.ts";
-import type { ProfileGroup } from "./profileNames.ts";
+import { findPage, type PagedProfile, type ProfileGroup } from "./profileNames.ts";
 
 /** A key or dial that opens a profile. */
 export type ProfileLink = { from: string; to: string; controller: string; position: number };
 
 /** A group of profiles, the key that opens it, and the groups that are opened from there. */
 export type ProfileBranch = { group: ProfileGroup; link: ProfileLink; branches: ProfileBranch[] };
+
+/** The built-in "switch profile" action. */
+export const PROFILE_SWITCH = "com.amansprojects.starterpack.switchprofile";
 
 /** The profile that a "switch profile" action opens, for the built-in action and for Hold Switch. */
 export function linkedProfile(settings: any): string | undefined {
@@ -22,6 +25,16 @@ function findTargets({ settings, children }: ActionInstance, controller: string,
 	const gestures = isStep ? [] : controller == "Encoder" ? [settings?.anticlockwise, settings?.clockwise] : [settings?.hold];
 	const own = isOther ? [] : [linkedProfile(settings), ...gestures].filter((target) => typeof target == "string" && target);
 	return [...own, ...(children ?? []).flatMap((child) => findTargets(child, controller, device, true))];
+}
+
+/** Whether an instance of the built-in action is set to open a profile that does not exist, such as one that was deleted. */
+export function hasMissingProfile(instance: ActionInstance, device: string, lists: { [device: string]: PagedProfile[] }): boolean {
+	const { action, settings, children } = instance;
+	const profiles = lists[settings?.device || device];
+	const targets = action.uuid == PROFILE_SWITCH ? [settings?.profile ?? "Default", settings?.hold, settings?.anticlockwise, settings?.clockwise] : [];
+	return (
+		targets.some((target) => target && profiles && !findPage(target, profiles)) || (children ?? []).some((child) => hasMissingProfile(child, device, lists))
+	);
 }
 
 /** All links between the profiles of a device. */

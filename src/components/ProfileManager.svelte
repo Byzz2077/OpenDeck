@@ -4,15 +4,14 @@
 
 	import Browsers from "phosphor-svelte/lib/Browsers";
 	import Copy from "phosphor-svelte/lib/Copy";
-	import FloppyDisk from "phosphor-svelte/lib/FloppyDisk";
 	import Pencil from "phosphor-svelte/lib/Pencil";
-	import Trash from "phosphor-svelte/lib/Trash";
+	import DeleteButton from "./DeleteButton.svelte";
 	import Popup from "./Popup.svelte";
 	import ProfilePreview from "./ProfilePreview.svelte";
 
 	import { t } from "$lib/i18n";
-	import { loadPageSets, pageSets } from "$lib/pageSets";
-	import { groupProfiles, isHiddenProfile, type ProfileSection } from "$lib/profileNames";
+	import { changeProfiles, loadProfiles, otherProfile, type ProfileChange, profileLists } from "$lib/profileLists";
+	import { fullName, groupProfiles, type ProfileGroup, profileName, type ProfileSection } from "$lib/profileNames";
 	import { loadPreviews, profilePreviews, updatePreview } from "$lib/profilePreviews";
 	import { inspectedInstance, inspectedParentAction, profileRevision } from "$lib/propertyInspector";
 
@@ -21,24 +20,15 @@
 	import { message } from "@tauri-apps/plugin-dialog";
 	import { onDestroy } from "svelte";
 
-	let folders: { [name: string]: string[] } = {};
 	let value: string;
-	async function getProfiles(device: DeviceInfo) {
-		let profiles: string[] = await invoke("get_profiles", { device: device.id });
-		await loadPageSets(device.id);
-		folders = {};
-		for (const id of profiles) {
-			let folder = id.includes("/") ? id.split("/")[0] : "";
-			if (folders[folder]) folders[folder].push(id);
-			else folders[folder] = [id];
-		}
+	async function load(device: DeviceInfo) {
+		await loadProfiles(device.id);
 		profile = await invoke("get_selected_profile", { device: device.id });
-		value = profile.id;
-		oldValue = value;
+		oldValue = value = profile.id;
 	}
 
 	export let device: DeviceInfo;
-	getProfiles(device);
+	load(device);
 
 	export let profile: Profile;
 	let switchSeq = 0;
@@ -50,8 +40,11 @@
 		const seq = ++switchSeq;
 		// One at a time, as the backend does not keep the order of simultaneous requests. Only the latest one matters.
 		const current = lastSwitch.then(() => (seq == switchSeq ? loadProfile(id, seq) : undefined));
-		lastSwitch = current.catch((error) => console.error(`Failed to open profile ${id}`, error));
-		return current;
+		lastSwitch = current.catch((error) => {
+			console.error(`Failed to open profile ${id}`, error);
+			if (seq == switchSeq && profile) oldValue = value = profile.id;
+		});
+		return lastSwitch;
 	}
 
 	async function loadProfile(id: string, seq: number) {
@@ -63,14 +56,6 @@
 		if (previous != id) $inspectedParentAction = null;
 		profile = selected;
 		if (previous && previous != id) loadPreviews(device.id, [previous]);
-
-		if (!isHiddenProfile(id)) {
-			let folder = id.includes("/") ? id.split("/")[0] : "";
-			if (folders[folder]) {
-				if (!folders[folder].includes(id)) folders[folder].push(id);
-			} else folders[folder] = [id];
-			folders = folders;
-		}
 
 		$inspectedInstance = null;
 	}
@@ -84,92 +69,54 @@
 	listen("profiles_changed", async () => {
 		$inspectedInstance = $inspectedParentAction = null;
 		previewedIds = "";
-		await getProfiles(device);
+		await load(device);
 		$profileRevision++;
 	});
 
-	async function deleteProfile(id: string) {
-		for (const devices of Object.values(applicationProfiles)) {
-			if (devices[device.id] == id) {
-				delete devices[device.id];
-				applicationProfiles = applicationProfiles;
-			}
-		}
-		await invoke("delete_profile", { device: device.id, profile: id });
-		await loadPageSets(device.id);
-		let folder = id.includes("/") ? id.split("/")[0] : "";
-		folders[folder].splice(folders[folder].indexOf(id), 1);
-		folders = folders;
+	$: list = $profileLists[device.id] ?? [];
+	// These refer to pages, which may have been deleted or sorted.
+	$: if (list) loadApplicationProfiles();
+	async function loadApplicationProfiles() {
+		applicationProfiles = await invoke("get_application_profiles");
 	}
 
-	let renamingProfile: string | null = null;
-	let renameInput: HTMLInputElement;
-	let newId: string = "";
-
-	async function saveRenamedProfile(oldId: string) {
-		if (!renameInput.checkValidity() || !newId) return;
-		if (newId == oldId) {
-			renamingProfile = null;
-			return;
-		}
-
-		// Check if a profile with the new ID already exists
-		const allProfiles = Object.values(folders).flat();
-		if (allProfiles.includes(newId)) {
-			message($t("profile_manager.rename.exists", { id: newId }), { title: $t("profile_manager.rename.failed"), buttons: { ok: $t("dialog.ok") } });
-			return;
-		}
-
+	async function change(change: ProfileChange): Promise<string | undefined> {
 		try {
-			await invoke("rename_profile", { device: device.id, oldId, newId, retain: false });
-			await loadPageSets(device.id);
+			return await changeProfiles(device.id, change);
 		} catch (error: any) {
-			message(error, { title: $t("profile_manager.rename.failed"), buttons: { ok: $t("dialog.ok") } });
-			console.error(error);
+			message(String(error?.message ?? error), { title: $t("profile_manager.failed"), buttons: { ok: $t("dialog.ok") } });
 		}
-
-		// Update application profile mappings
-		for (const devices of Object.values(applicationProfiles)) {
-			if (devices[device.id] == oldId) devices[device.id] = newId;
-		}
-		applicationProfiles = applicationProfiles;
-
-		// Update folders structure
-		const oldFolder = oldId.includes("/") ? oldId.split("/")[0] : "";
-		const newFolder = newId.includes("/") ? newId.split("/")[0] : "";
-
-		// Remove from old folder
-		if (folders[oldFolder]) {
-			const index = folders[oldFolder].indexOf(oldId);
-			if (index != -1) {
-				folders[oldFolder].splice(index, 1);
-				if (folders[oldFolder].length == 0 && oldFolder != "") delete folders[oldFolder];
-			}
-		}
-
-		// Add to new folder
-		if (folders[newFolder]) folders[newFolder].push(newId);
-		else folders[newFolder] = [newId];
-
-		folders = folders;
-		renamingProfile = null;
 	}
-	$: if (renameInput) renameInput.focus();
 
-	async function duplicateProfile(id: string) {
-		let newId = id + $t("profile_manager.duplicate.suffix");
-
-		// Check if a profile with the new ID already exists
-		const allProfiles = Object.values(folders).flat();
-		let counter = 1;
-		while (allProfiles.includes(newId)) {
-			counter++;
-			newId = `${id}${$t("profile_manager.duplicate.suffix")} ${counter}`;
-		}
-
-		await invoke("rename_profile", { device: device.id, oldId: id, newId, retain: true });
-		await getProfiles(device);
+	async function create() {
+		const name = nameInput.value.trim();
+		if (!name) return;
+		const id = await change({ type: "create", name });
+		if (!id) return;
+		nameInput.value = "";
+		showPopup = false;
+		await setProfile(id);
 	}
+
+	/** Deletes a profile with all of its pages. */
+	async function deleteProfile({ pages }: ProfileGroup) {
+		const ids = pages.map(({ id }) => id);
+		const other = otherProfile(list, ids);
+		if (ids.includes(value) && other) await setProfile(other);
+		await change({ type: "delete", pages: ids });
+	}
+
+	/** The first page of the profile that is being renamed. */
+	let renaming: string | null = null;
+	let newName: string = "";
+
+	async function rename(group: ProfileGroup) {
+		if (renaming != group.pages[0].id) return;
+		renaming = null;
+		if (newName.trim() && newName != fullName(group)) await change({ type: "rename", id: group.pages[0].id, name: newName });
+	}
+
+	const focus = (input: HTMLInputElement) => input.select();
 
 	let oldValue: string;
 	$: {
@@ -184,7 +131,6 @@
 	let applicationProfiles: { [appName: string]: { [device: string]: string } };
 	(async () => {
 		applications = await invoke("get_applications");
-		applicationProfiles = await invoke("get_application_profiles");
 	})();
 	listen("applications", ({ payload }: { payload: string[] }) => (applications = payload));
 	$: invoke("set_application_manager_open", { open: showApplicationManager });
@@ -209,12 +155,13 @@
 	}
 
 	export let sections: ProfileSection[] = [];
-	$: sections = groupProfiles(Object.values(folders).flat(), $pageSets[device.id] ?? []);
+	$: sections = groupProfiles(list);
+	$: groups = sections.flatMap(({ groups }) => groups);
 
-	// Folders are reassigned on every profile switch, so only reload everything if the list of profiles has changed.
+	// Everything is only loaded again if profiles were added or removed.
 	let previewedIds = "";
 	$: {
-		const ids = Object.values(folders).flat();
+		const ids = list.flatMap(({ pages }) => pages.map(({ id }) => id)).sort();
 		if (ids.join("\n") != previewedIds) {
 			previewedIds = ids.join("\n");
 			loadPreviews(device.id, ids);
@@ -260,7 +207,6 @@
 					on:click={() => {
 						if (!active) value = pages[0].id;
 					}}
-					title={shown}
 					aria-current={active}
 				>
 					<ProfilePreview {device} profile={$profilePreviews[device.id]?.[shown]} />
@@ -272,89 +218,103 @@
 </div>
 
 <Popup show={showPopup} title="{device.name} {$t('profile_manager.profiles')}" width="36rem" on:close={() => (showPopup = false)}>
-	<div class="flex flex-row mt-2 mb-1">
+	<form class="flex flex-row gap-2 mt-2 mb-3" on:submit|preventDefault={create}>
 		<input
 			bind:this={nameInput}
-			pattern="[a-zA-Z0-9_ ]+(\/[a-zA-Z0-9_ ]+)?"
-			class="grow p-2 text-neutral-300 invalid:text-red-400 bg-neutral-700 border-l border-y border-neutral-600 rounded-l-lg"
+			class="grow min-w-0 h-11 px-4 text-neutral-200 bg-neutral-700 rounded-2xl"
 			placeholder={$t("profile_manager.create.placeholder")}
 			aria-label={$t("profile_manager.create.label")}
+			spellcheck="false"
 		/>
-
+		<button class="h-11 px-5 font-semibold text-neutral-800 bg-(--accent) rounded-2xl">{$t("profile_manager.create")}</button>
 		<button
-			on:click={async () => {
-				if (!nameInput.checkValidity() || !nameInput.value) return;
-				await setProfile(nameInput.value);
-				value = nameInput.value;
-				nameInput.value = "";
-				showPopup = false;
-			}}
-			class="px-4 text-neutral-300 bg-neutral-900 hover:bg-neutral-800 transition-colors border-r border-y border-neutral-600 rounded-r-lg"
-		>
-			{$t("profile_manager.create")}
-		</button>
-
-		<button
-			class="ml-2 px-4 flex items-center text-neutral-300 bg-neutral-900 hover:bg-neutral-800 transition-colors border border-neutral-600 rounded-lg"
+			type="button"
+			class="grid place-items-center w-11 h-11 text-neutral-200 bg-neutral-700 hover:bg-neutral-600 transition-colors rounded-2xl"
 			on:click={() => (showApplicationManager = true)}
+			title={$t("profile_manager.application_profiles")}
 			aria-label={$t("profile_manager.application_profiles")}
 		>
-			<Browsers size={24} />
+			<Browsers size={22} />
 		</button>
-	</div>
+	</form>
 
-	<div class="divide-y divide-neutral-700!">
-		{#each Object.entries(folders).sort() as [id, profiles]}
-			{#if id && profiles.length}
-				<h4 class="py-2 font-bold text-lg text-neutral-300">{id}</h4>
+	<ul class="flex flex-col gap-1">
+		{#each sections as section (section.folder)}
+			{#if section.folder}
+				<li><h4 class="px-3 pt-3 pb-1 text-sm font-semibold text-neutral-400">{section.folder}</h4></li>
 			{/if}
-			{#each profiles.sort() as profile}
-				<div class="flex flex-row items-center py-2 space-x-2" class:ml-6={id} class:pl-2={id}>
-					<input
-						type="radio"
-						bind:group={value}
-						value={profile}
-						disabled={renamingProfile == profile}
-						id={`profile-${encodeURIComponent(profile)}`}
-						aria-label={id ? profile.split("/")[1] : profile}
-					/>
-					{#if profile == renamingProfile}
-						<!-- prettier-ignore -->
+			{#each section.groups as group (group.pages[0].id)}
+				{@const id = group.pages[0].id}
+				{@const active = group.pages.some((page) => page.id == value)}
+				<li class="flex flex-row items-center gap-3 p-2 pr-3 rounded-2xl {active ? 'bg-neutral-700' : 'hover:bg-neutral-700/50'}" data-profile={id}>
+					<button class="shrink-0 rounded-xl" on:click={() => !active && setProfile(id)} aria-label={group.name} aria-pressed={active}>
+						<ProfilePreview {device} profile={$profilePreviews[device.id]?.[active ? value : id]} cell={72 / device.columns} />
+					</button>
+					{#if renaming == id}
 						<input
-							bind:this={renameInput}
-							bind:value={newId}
-							pattern="[a-zA-Z0-9_ ]+(\/[a-zA-Z0-9_ ]+)?"
-							class="grow px-2 py-1 text-neutral-300 invalid:text-red-400 bg-neutral-700 rounded"
-							placeholder='Profile name or "folder/name"'
-							on:keydown={(e) => {
-								if (e.key === "Escape") {
-									e.preventDefault();
-									renamingProfile = null;
-								}
-								if (e.key === "Enter") saveRenamedProfile(profile);
+							use:focus
+							bind:value={newName}
+							class="grow min-w-0 h-9 px-3 text-neutral-200 bg-neutral-600 rounded-xl"
+							placeholder={$t("profile_manager.create.placeholder")}
+							aria-label={$t("profile_manager.create.label")}
+							spellcheck="false"
+							on:blur={() => rename(group)}
+							on:keydown={(event) => {
+								if (event.key == "Enter") rename(group);
+								if (event.key != "Escape") return;
+								event.stopPropagation();
+								renaming = null;
 							}}
 						/>
-						<button on:click={() => saveRenamedProfile(profile)} title={$t("profile_manager.save")} aria-label={$t("profile_manager.save")}>
-							<FloppyDisk size="20" class="text-green-500" />
-						</button>
 					{:else}
-						<label class="grow text-neutral-400" for={`profile-${encodeURIComponent(profile)}`}>{id ? profile.split("/")[1] : profile}</label>
-						<button on:click={() => duplicateProfile(profile)} title={$t("profile_manager.duplicate")} aria-label={$t("profile_manager.duplicate")}>
-							<Copy size="20" class="text-neutral-400" />
-						</button>
-						{#if profile != value}
-							<button on:click={() => (renamingProfile = newId = profile)} title={$t("profile_manager.rename")} aria-label={$t("profile_manager.rename")}>
-								<Pencil size="20" class="text-neutral-400" />
-							</button>
-							<button on:click={() => deleteProfile(profile)} title={$t("profile_manager.delete")} aria-label={$t("profile_manager.delete")}>
-								<Trash size="20" class="text-neutral-400" />
-							</button>
+						<button class="min-w-0 text-left font-semibold text-neutral-200 truncate" on:click={() => !active && setProfile(id)}>{group.name}</button>
+						{#if group.pages.length > 1}
+							<div class="flex flex-row flex-wrap gap-1" role="group" aria-label={$t("pages.label")}>
+								{#each group.pages as page (page.id)}
+									<button
+										class="grid place-items-center min-w-7 h-7 text-xs font-bold rounded-full transition-colors {page.id == value
+											? 'bg-(--accent) text-neutral-800'
+											: 'bg-neutral-600 hover:bg-neutral-500 text-neutral-200'}"
+										on:click={() => setProfile(page.id)}
+										title={page.title || $t("pages.n", { n: page.number })}
+										aria-label="{group.name}, {$t('pages.n', { n: page.number })}"
+									>
+										{page.number}
+									</button>
+								{/each}
+							</div>
 						{/if}
+						<span class="grow"></span>
+						<button
+							class="shrink-0 grid place-items-center w-8 h-8 text-neutral-400 hover:text-neutral-200 rounded-full"
+							on:click={() => {
+								newName = fullName(group);
+								renaming = id;
+							}}
+							title={$t("profile_manager.rename")}
+							aria-label="{$t('profile_manager.rename')}: {group.name}"
+						>
+							<Pencil size="18" />
+						</button>
+						<button
+							class="shrink-0 grid place-items-center w-8 h-8 text-neutral-400 hover:text-neutral-200 rounded-full"
+							on:click={() => change({ type: "duplicate", id, name: fullName(group) + $t("profile_manager.duplicate.suffix") })}
+							title={$t("profile_manager.duplicate")}
+							aria-label="{$t('profile_manager.duplicate')}: {group.name}"
+						>
+							<Copy size="18" />
+						</button>
+						<DeleteButton
+							label="{$t('profile_manager.delete')}: {group.name}"
+							disabled={groups.length < 2}
+							class="text-neutral-400 hover:text-neutral-200"
+							on:delete={() => deleteProfile(group)}
+						/>
 					{/if}
-				</div>
+				</li>
 			{/each}
 		{/each}
-	</div>
+	</ul>
 </Popup>
 
 <Popup show={showApplicationManager} title={$t("profile_manager.application_profiles")} width="40rem" on:close={() => (showApplicationManager = false)}>
@@ -376,18 +336,12 @@
 								name: appName == "opendeck_default" ? $t("profile_manager.default_profile") : appName,
 							})}
 						>
-							{#each Object.entries(folders) as [id, profiles]}
-								{#if id && profiles.length}
-									<optgroup label={id}>
-										{#each profiles as profile}
-											<option value={profile}>{profile.split("/")[1]}</option>
-										{/each}
-									</optgroup>
-								{:else}
-									{#each profiles as profile}
-										<option value={profile}>{profile}</option>
+							{#each sections as { folder, groups } (folder)}
+								<optgroup label={folder || $t("profile_manager.profiles")}>
+									{#each groups.flatMap(({ pages }) => pages) as { id } (id)}
+										<option value={id}>{profileName(id, list)}</option>
 									{/each}
-								{/if}
+								</optgroup>
 							{/each}
 							<option disabled>──────────</option>
 							<option value={undefined}>{$t("profile_manager.remove_application")}</option>
@@ -416,18 +370,12 @@
 			<td class="w-96 select-wrapper">
 				<select bind:value={applicationsAddProfile} class="w-full" aria-label={$t("profile_manager.select_profile")}>
 					<option selected disabled value="opendeck_select_profile">{$t("profile_manager.select_profile.placeholder")}</option>
-					{#each Object.entries(folders) as [id, profiles]}
-						{#if id && profiles.length}
-							<optgroup label={id}>
-								{#each profiles as profile}
-									<option value={profile}>{profile.split("/")[1]}</option>
-								{/each}
-							</optgroup>
-						{:else}
-							{#each profiles as profile}
-								<option value={profile}>{profile}</option>
+					{#each sections as { folder, groups } (folder)}
+						<optgroup label={folder || $t("profile_manager.profiles")}>
+							{#each groups.flatMap(({ pages }) => pages) as { id } (id)}
+								<option value={id}>{profileName(id, list)}</option>
 							{/each}
-						{/if}
+						</optgroup>
 					{/each}
 				</select>
 			</td>

@@ -8,8 +8,8 @@
 	import { assistant, findDraft } from "$lib/assistant";
 	import { t } from "$lib/i18n";
 	import { parseContext } from "$lib/keyPanel";
-	import { loadPageSets, pageSets } from "$lib/pageSets";
-	import { displayName, groupProfiles } from "$lib/profileNames";
+	import { loadProfiles, profileLists } from "$lib/profileLists";
+	import { findPage, groupProfiles, profileName } from "$lib/profileNames";
 	import { loadPreviews, profilePreviews } from "$lib/profilePreviews";
 
 	import { invoke } from "@tauri-apps/api/core";
@@ -33,20 +33,20 @@
 	$: target = devices[targetId];
 	$: previews = $profilePreviews[targetId] ?? {};
 
-	let profiles: string[] = [];
-	$: loadProfiles(targetId);
-	async function loadProfiles(id: string) {
-		const ids = await invoke<string[]>("get_profiles", { device: id });
-		if (!$pageSets[id]) await loadPageSets(id);
-		if (id != targetId) return;
-		// Profiles that are added by the same draft can be chosen as well.
-		const added = findDraft($assistant, context.profile)?.draft.profiles.filter((profile) => profile.new && !ids.includes(profile.target)) ?? [];
-		profiles = groupProfiles([...ids, ...added.map((profile) => profile.target)], $pageSets[id] ?? []).flatMap(({ groups }) =>
-			groups.flatMap(({ pages }) => pages.map((page) => page.id)),
-		);
-		const missing = ids.filter((profile) => !$profilePreviews[id]?.[profile]);
+	$: load(targetId);
+	async function load(id: string) {
+		const profiles = $profileLists[id] ?? (await loadProfiles(id));
+		const missing = profiles.flatMap(({ pages }) => pages.map(({ id }) => id)).filter((profile) => !$profilePreviews[id]?.[profile]);
 		if (missing.length) await loadPreviews(id, missing);
 	}
+
+	$: list = $profileLists[targetId] ?? [];
+	// Profiles that are added by the same draft can be chosen as well.
+	$: added = (findDraft($assistant, context.profile)?.draft.profiles ?? []).filter(({ new: isNew, target }) => isNew && !findPage(target, list));
+	$: profiles = [
+		...groupProfiles(list).flatMap(({ groups }) => groups.flatMap(({ pages }) => pages.map(({ id }) => id))),
+		...added.map(({ target }) => target),
+	];
 
 	let open: Gesture | null = null;
 	$: start(instance.context);
@@ -56,7 +56,6 @@
 
 	function toggle(gesture: Gesture) {
 		open = open == gesture ? null : gesture;
-		if (open) loadProfiles(targetId);
 	}
 
 	$: gestures =
@@ -110,28 +109,35 @@
 	{/if}
 
 	{#each gestures as [gesture, label] (gesture)}
-		{@const chosen = settings[gesture] ?? (gesture == "hold" ? undefined : DEFAULT_PROFILE)}
+		{@const wanted = settings[gesture] ?? (gesture == "hold" ? undefined : DEFAULT_PROFILE)}
+		{@const chosen = wanted && (profiles.includes(wanted) ? wanted : findPage(wanted, list))}
 		<div class="bg-neutral-700 rounded-2xl">
 			<button class="flex flex-row items-center gap-3 w-full p-2.5 pr-4 text-left" on:click={() => toggle(gesture)} aria-expanded={open == gesture}>
 				<span class="shrink-0 min-w-11 pl-1.5 font-semibold text-(--accent)">{label}</span>
 				{#if chosen}
 					<ProfilePreview device={target ?? device} profile={previews[chosen]} cell={72 / (target ?? device).columns} />
 				{/if}
-				<span class="grow min-w-0 font-medium leading-tight wrap-anywhere">{chosen ? displayName(chosen) : ""}</span>
+				<span class="grow min-w-0 font-medium leading-tight wrap-anywhere">
+					{#if chosen}
+						{profileName(chosen, list)}
+					{:else if wanted && $profileLists[targetId]}
+						<span class="text-yellow-400">{$t("profile_switch.missing")}</span>
+					{/if}
+				</span>
 				<CaretDown size="16" class="shrink-0 text-neutral-400 transition-transform {open == gesture ? 'rotate-180' : ''}" />
 			</button>
 			{#if open == gesture}
 				<div class="grid grid-cols-3 gap-1.5 px-2 pb-2" role="group" aria-label={label}>
 					{#each profiles as id (id)}
 						<button
-							class="flex flex-col items-center gap-1.5 min-w-0 px-1 pt-2 pb-2.5 rounded-xl transition-colors {settings[gesture] == id
+							class="flex flex-col items-center gap-1.5 min-w-0 px-1 pt-2 pb-2.5 rounded-xl transition-colors {chosen == id
 								? 'bg-(--accent) text-neutral-800'
 								: 'hover:bg-neutral-600'}"
 							on:click={() => choose(gesture, id)}
-							aria-pressed={settings[gesture] == id}
+							aria-pressed={chosen == id}
 						>
 							<ProfilePreview device={target ?? device} profile={previews[id]} cell={80 / (target ?? device).columns} />
-							<span class="w-full text-center text-xs font-medium leading-tight wrap-anywhere">{displayName(id)}</span>
+							<span class="w-full text-center text-xs font-medium leading-tight wrap-anywhere">{profileName(id, list)}</span>
 						</button>
 					{/each}
 				</div>

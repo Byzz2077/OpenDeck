@@ -21,6 +21,8 @@ struct SwitchProfileEvent {
 	event: &'static str,
 	device: String,
 	profile: String,
+	/// Shows a warning if the profile does not exist.
+	context: String,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -46,6 +48,7 @@ fn switch_to(
 			.unwrap_or(&instance.device_id)
 			.to_owned(),
 		profile: profile.as_deref().unwrap_or("Default").to_owned(),
+		context: instance.instance_id.to_string(),
 	}
 }
 

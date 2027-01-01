@@ -9,7 +9,8 @@
 	import { describeSlot } from "$lib/keyPanel";
 	import { groupColour, type GroupColours } from "$lib/profileColours";
 	import { arrangeGroups, findLinks, type ProfileLink } from "$lib/profileLinks";
-	import { displayName } from "$lib/profileNames";
+	import { profileLists } from "$lib/profileLists";
+	import { profileName } from "$lib/profileNames";
 	import { profilePreviews } from "$lib/profilePreviews";
 	import { inspectedParentAction } from "$lib/propertyInspector";
 	import { profileManager } from "$lib/singletons";
@@ -21,8 +22,9 @@
 	export let selected: string;
 
 	$: previews = $profilePreviews[device.id] ?? {};
+	$: nameOf = (id: string) => profileName(id, $profileLists[device.id]);
 	$: groups = sections.flatMap((section) => section.groups);
-	$: root = groups.find(({ pages }) => pages[0].id == "Default") ?? groups[0];
+	$: root = groups.find(({ pages }) => pages.some(({ id }) => id == "Default")) ?? groups[0];
 
 	$: links = findLinks(previews);
 	$: ({ branches, unlinked } = root ? arrangeGroups(root, groups, links) : { branches: [], unlinked: [] });
@@ -36,7 +38,7 @@
 	$: outgoing = links.filter(({ from }) => from == current);
 
 	$: describeLink = ({ from, controller, position }: ProfileLink) => {
-		return `${displayName(from)}, ${describeSlot({ device: device.id, profile: from, controller, position }, device, $t)}`;
+		return `${nameOf(from)}, ${describeSlot({ device: device.id, profile: from, controller, position }, device, $t)}`;
 	};
 
 	$: rootCell = Math.min(60, 320 / device.columns);
@@ -102,7 +104,7 @@
 						{@const colour = groupColour(colours, group)}
 						<div class="flex flex-row flex-wrap items-center gap-4 p-3 rounded-3xl" style:background={colour.stage}>
 							<span class="pl-2 font-bold text-lg text-neutral-200">{group.name}</span>
-							{#each group.pages as { id, name } (id)}
+							{#each group.pages as { id, number } (id)}
 								<button
 									class="rounded-2xl outline-offset-3"
 									class:outline-solid={current == id}
@@ -110,7 +112,7 @@
 									style:outline-color={colour.accent}
 									on:click={() => (focused = id)}
 									on:dblclick={() => open(id)}
-									aria-label={group.pages.length > 1 ? `${group.name}, ${name}` : group.name}
+									aria-label={group.pages.length > 1 ? `${group.name}, ${$t("pages.n", { n: number })}` : group.name}
 								>
 									<ProfilePreview {device} profile={previews[id]} {cell} />
 								</button>
@@ -123,7 +125,7 @@
 	</div>
 
 	<div class="flex flex-row flex-wrap shrink-0 items-center gap-x-8 gap-y-3 mx-5 mb-5 p-3.5 pl-6 bg-neutral-900 rounded-3xl">
-		<h2 class="grow font-bold text-xl text-neutral-200">{displayName(current)}</h2>
+		<h2 class="grow font-bold text-xl text-neutral-200">{nameOf(current)}</h2>
 		{#if incoming.length}
 			<div class="min-w-0 max-w-80">
 				<p class="text-sm text-neutral-400">{$t("overview.opened_from")}</p>
@@ -135,7 +137,7 @@
 		{#if outgoing.length}
 			<div class="min-w-0 max-w-80">
 				<p class="text-sm text-neutral-400">{$t("overview.leads_to")}</p>
-				<p class="font-medium leading-tight text-neutral-200 line-clamp-2">{[...new Set(outgoing.map(({ to }) => displayName(to)))].join(" · ")}</p>
+				<p class="font-medium leading-tight text-neutral-200 line-clamp-2">{[...new Set(outgoing.map(({ to }) => nameOf(to)))].join(" · ")}</p>
 			</div>
 		{/if}
 		<button class="shrink-0 h-12 px-6 font-bold text-neutral-800 bg-(--accent) rounded-2xl" on:click={() => open(current)}>{$t("overview.edit")}</button>

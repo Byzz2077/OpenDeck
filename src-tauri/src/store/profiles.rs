@@ -1,9 +1,9 @@
 use super::Store;
-use super::pages::{self, PageSet};
+use super::pages::{self, PageSet, Profiles};
 
 use crate::shared::{ActionInstance, DEVICES, DeviceInfo, Profile, config_dir, copy_dir, initialise_encoder_layout};
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::LazyLock;
@@ -132,73 +132,66 @@ impl ProfileStores {
 		let _ = fs::remove_dir_all(images_path);
 	}
 
-	pub async fn rename_profile(&mut self, device: &DeviceInfo, old_id: &str, new_id: &str, retain: bool) -> Result<(), anyhow::Error> {
-		if !retain {
-			// Remove from the store but don't delete the file
-			self.remove_profile(&device.id, old_id);
-		}
-
-		let config_dir = config_dir();
-
-		// Construct old and new paths (handling Windows path separators)
+	/// Copies the files of a profile. It has to be saved first.
+	pub async fn copy_profile(&mut self, device: &DeviceInfo, id: &str, new_id: &str) -> Result<(), anyhow::Error> {
 		#[cfg(target_os = "windows")]
-		let old_path_id = old_id.replace('/', "\\");
+		let (path_id, new_path_id) = (id.replace('/', "\\"), new_id.replace('/', "\\"));
 		#[cfg(not(target_os = "windows"))]
-		let old_path_id = old_id;
+		let (path_id, new_path_id) = (id, new_id);
 
-		#[cfg(target_os = "windows")]
-		let new_path_id = new_id.replace('/', "\\");
-		#[cfg(not(target_os = "windows"))]
-		let new_path_id = new_id;
-
-		let old_path = config_dir.join("profiles").join(&device.id).join(format!("{}.json", old_path_id));
-		let new_path = config_dir.join("profiles").join(&device.id).join(format!("{}.json", new_path_id));
-
-		// Create parent directory for new path if it doesn't exist
+		let profiles = config_dir().join("profiles").join(&device.id);
+		let new_path = profiles.join(format!("{new_path_id}.json"));
 		if let Some(parent) = new_path.parent() {
 			fs::create_dir_all(parent)?;
 		}
+		fs::copy(profiles.join(format!("{path_id}.json")), new_path)?;
 
-		// Rename the profile file
-		if !retain {
-			fs::rename(&old_path, &new_path)?;
-
-			// Clean up empty old directory if profile was in a folder
-			if let Some(parent) = old_path.parent() {
-				// This is safe as `remove_dir` errors if the directory is not empty.
-				let _ = fs::remove_dir(parent);
-			}
-		} else {
-			fs::copy(&old_path, &new_path)?;
+		let images = config_dir().join("images").join(&device.id);
+		if images.join(&path_id).exists() {
+			copy_dir(&images.join(&path_id), &images.join(&new_path_id))?;
 		}
 
-		// Rename images directory if it exists
-		let old_images_path = config_dir.join("images").join(&device.id).join(old_path_id);
-		let new_images_path = config_dir.join("images").join(&device.id).join(new_path_id);
-
-		if old_images_path.exists() {
-			if let Some(parent) = new_images_path.parent() {
-				fs::create_dir_all(parent)?;
-			}
-
-			if !retain {
-				crate::animations::close_files(&old_images_path).await;
-				crate::pictures::move_directory(&old_images_path, &new_images_path)?;
-
-				// Clean up empty old images directory
-				if let Some(parent) = old_images_path.parent() {
-					// This is safe as `remove_dir` errors if the directory is not empty.
-					let _ = fs::remove_dir(parent);
-				}
-			} else {
-				copy_dir(&old_images_path, &new_images_path)?;
-			}
-		}
-
-		// Reload the new profile
 		self.get_profile_store_mut(device, new_id).await?;
-
 		Ok(())
+	}
+
+	/// Changes actions that open profiles of a device, and saves the profiles that they are on. Returns the instances that were changed.
+	///
+	/// The callback gets the ID of the profile that an instance is on, which is empty on other devices, and returns whether it has changed the instance.
+	pub fn change_links(&mut self, device: &str, mut change: impl FnMut(&str, &mut ActionInstance) -> bool) -> Vec<ActionInstance> {
+		let mut changed = vec![];
+		for store in self.stores.values_mut() {
+			let before = changed.len();
+			let value = &mut store.value;
+			for parent in value.keys.iter_mut().chain(&mut value.sliders).chain(&mut value.infobars).flatten() {
+				let ActionInstance { context, children, .. } = parent;
+				let from = if context.device == device && !is_hidden_profile(&context.profile) {
+					context.profile.clone()
+				} else {
+					String::new()
+				};
+				let is_here = context.device == device;
+				let children = children.take();
+				// The built-in action can also open a profile of another device.
+				let mut visit = |instance: &mut ActionInstance| {
+					let other = instance.settings.get("device").and_then(|other| other.as_str()).filter(|other| !other.is_empty());
+					if other.map_or(is_here, |other| other == device) && change(&from, instance) {
+						changed.push(instance.clone());
+					}
+				};
+				visit(parent);
+				parent.children = children.map(|mut children| {
+					children.iter_mut().for_each(&mut visit);
+					children
+				});
+			}
+			if changed.len() > before
+				&& let Err(error) = save_store(store)
+			{
+				log::error!("Failed to save a profile: {error}");
+			}
+		}
+		changed
 	}
 
 	pub fn all_from_plugin(&self, plugin: &str) -> Vec<crate::shared::ActionContext> {
@@ -226,6 +219,9 @@ pub struct DeviceConfig {
 	/// Missing if the profiles were last used with a version that connected pages by their names.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub page_sets: Option<Vec<PageSet>>,
+	/// What profiles and pages are called, by their IDs. Pages that only have a number are empty.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub names: BTreeMap<String, String>,
 }
 
 impl super::NotProfile for DeviceConfig {}
@@ -240,6 +236,7 @@ impl DeviceStores {
 			let default = DeviceConfig {
 				selected_profile: "Default".to_owned(),
 				page_sets: None,
+				names: BTreeMap::new(),
 			};
 
 			let store = Store::new(device, &config_dir().join("profiles"), default).context(format!("Failed to create store for device config {}", device))?;
@@ -266,35 +263,25 @@ impl DeviceStores {
 		store.save()
 	}
 
-	/// The profiles of a device that are connected as pages.
-	pub fn get_page_sets(&mut self, device: &str) -> Result<Vec<PageSet>, anyhow::Error> {
-		let profiles: Vec<String> = get_device_profiles(device)?.into_iter().filter(|id| !is_hidden_profile(id)).collect();
+	/// The profiles of a device as the user sees them.
+	pub fn get_profiles(&mut self, device: &str) -> Result<Profiles, anyhow::Error> {
+		let mut ids: Vec<String> = get_device_profiles(device)?.into_iter().filter(|id| !is_hidden_profile(id)).collect();
+		// A profile that is just being saved has several files.
+		ids.sort();
+		ids.dedup();
 		let store = self.get_store(device)?;
 		if store.value.page_sets.is_none() {
-			store.value.page_sets = Some(pages::from_names(profiles.clone()));
+			store.value.page_sets = Some(pages::from_names(ids.clone()));
 			store.save()?;
 		}
-		Ok(pages::clean_up(store.value.page_sets.clone().unwrap_or_default(), |id| profiles.iter().any(|profile| profile == id)))
+		Ok(Profiles::read(&ids, store.value.page_sets.as_deref().unwrap_or_default(), &store.value.names))
 	}
 
-	/// Returns what was saved.
-	pub fn set_page_sets(&mut self, device: &str, sets: Vec<PageSet>) -> Result<Vec<PageSet>, anyhow::Error> {
-		self.get_store(device)?.value.page_sets = Some(sets);
-		let sets = self.get_page_sets(device)?;
+	pub fn set_profiles(&mut self, device: &str, profiles: &Profiles) -> Result<(), anyhow::Error> {
 		let store = self.get_store(device)?;
-		store.value.page_sets = Some(sets.clone());
-		store.save()?;
-		Ok(sets)
-	}
-
-	/// Keeps a profile in its place after it was renamed.
-	pub fn rename_page(&mut self, device: &str, old_id: &str, new_id: &str) -> Result<(), anyhow::Error> {
-		let store = self.get_store(device)?;
-		for id in store.value.page_sets.iter_mut().flatten().flat_map(|set| &mut set.pages) {
-			if id == old_id {
-				*id = new_id.to_owned();
-			}
-		}
+		let (sets, names) = profiles.write();
+		store.value.page_sets = Some(sets);
+		store.value.names = names;
 		store.save()
 	}
 }

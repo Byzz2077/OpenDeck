@@ -13,7 +13,8 @@
 	import { assistant, type Draft, type DraftChange, instanceIn, isOpen, parseSlot } from "$lib/assistant";
 	import { t } from "$lib/i18n";
 	import { actionCategories, describeSlot } from "$lib/keyPanel";
-	import { displayName } from "$lib/profileNames";
+	import { loadProfiles, otherProfile, profileLists } from "$lib/profileLists";
+	import { profileName } from "$lib/profileNames";
 	import { settings } from "$lib/settings";
 	import { profileManager } from "$lib/singletons";
 	import { discoverQuery, selectedDraft, view } from "$lib/view";
@@ -124,8 +125,10 @@
 	async function leave(draft: Draft) {
 		const shown = draft.device == selectedDevice ? draft.profiles.find(({ id }) => id == selectedProfile) : undefined;
 		if (!shown) return;
-		const existing: string[] = await invoke("get_profiles", { device: draft.device });
-		await openProfile(existing.includes(shown.target) ? shown.target : (existing.find((id) => id == "Default") ?? existing[0]));
+		const existing = await loadProfiles(draft.device);
+		const isThere = existing.some(({ pages }) => pages.some(({ id }) => id == shown.target));
+		const id = isThere ? shown.target : otherProfile(existing);
+		if (id) await openProfile(id);
 	}
 
 	const accept = (draft: Draft) =>
@@ -144,8 +147,7 @@
 		run(async () => {
 			const added = draft.profiles.find((profile) => profile.new && profile.target == selectedProfile);
 			if (added && draft.device == selectedDevice) {
-				const existing: string[] = await invoke("get_profiles", { device: draft.device });
-				const other = existing.find((id) => id == "Default") ?? existing.find((id) => id != added.target);
+				const other = otherProfile(await loadProfiles(draft.device), [added.target]);
 				if (other) await openProfile(other);
 			}
 			const kept: number = await invoke("undo_draft", { id: draft.id });
@@ -217,7 +219,7 @@
 							on:click={() => (page = i)}
 							aria-pressed={current.target == target}
 						>
-							{displayName(target)}{added ? ` (${$t("assistant.new")})` : ""}
+							{profileName(target, $profileLists[draft.device])}{added ? ` (${$t("assistant.new")})` : ""}
 						</button>
 					{/each}
 					{#if isOpen(draft) && !current.new}

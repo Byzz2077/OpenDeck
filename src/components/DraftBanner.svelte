@@ -4,18 +4,19 @@
 	import Sparkle from "phosphor-svelte/lib/Sparkle";
 
 	import { t } from "$lib/i18n";
+	import { loadProfiles, otherProfile } from "$lib/profileLists";
 	import { profileManager } from "$lib/singletons";
 	import { selectedDraft, view } from "$lib/view";
-
-	import { invoke } from "@tauri-apps/api/core";
 
 	/** The draft that is open on the deck. */
 	export let draft: Draft;
 	export let target: string;
 
 	async function done() {
-		const existing: string[] = await invoke("get_profiles", { device: draft.device });
-		await $profileManager?.openProfile(existing.includes(target) ? target : (existing.find((id) => id == "Default") ?? existing[0]));
+		const existing = await loadProfiles(draft.device);
+		const isThere = existing.some(({ pages }) => pages.some(({ id }) => id == target));
+		const id = isThere ? target : otherProfile(existing);
+		if (id) await $profileManager?.openProfile(id);
 		$selectedDraft = draft.id;
 		$view = "assistant";
 	}
