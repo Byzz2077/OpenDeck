@@ -3,12 +3,12 @@
 	import Switch from "./Switch.svelte";
 
 	import { assistant, type AssistantSetup, type Draft, isOpen } from "$lib/assistant";
+	import { showError } from "$lib/dialogs";
 	import { t } from "$lib/i18n";
 	import { settings } from "$lib/settings";
 	import { selectedDraft } from "$lib/view";
 
 	import { invoke } from "@tauri-apps/api/core";
-	import { message } from "@tauri-apps/plugin-dialog";
 
 	export let selected: Draft | undefined;
 
@@ -22,8 +22,8 @@
 		try {
 			setup = await invoke("connect_claude", { connect });
 			restart = true;
-		} catch (error: any) {
-			message(String(error), { title: $t("assistant.failed"), buttons: { ok: $t("dialog.ok") } });
+		} catch (error) {
+			showError($t("assistant.failed"), error);
 		}
 	}
 

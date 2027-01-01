@@ -6,6 +6,7 @@
 	import KeyImage from "./KeyImage.svelte";
 
 	import { type DraftChange, instanceIn, parseSlot } from "$lib/assistant";
+	import { deckLayout, type Slot } from "$lib/deckLayout";
 	import { t } from "$lib/i18n";
 	import { describeInstance, describeSlot } from "$lib/keyPanel";
 	import { profileLists } from "$lib/profileLists";
@@ -18,10 +19,13 @@
 	export let chosen: Set<DraftChange>;
 	export let selected: DraftChange | undefined;
 
-	$: keys = device.rows * device.columns;
-	$: touchPoints = Array.from({ length: device.touchpoints }, (_, i) => `Keypad.${keys + i}`);
-	$: bottom = [...touchPoints.slice(0, 1), ...Array.from({ length: device.infobars }, (_, i) => `Infobar.${i}`), ...touchPoints.slice(1)];
-	$: rows = [Array.from({ length: keys }, (_, i) => `Keypad.${i}`), Array.from({ length: device.encoders }, (_, i) => `Encoder.${i}`)];
+	const names = (slots: Slot[]) => slots.map(({ controller, position }) => `${controller}.${position}`);
+	$: layout = deckLayout(device);
+	$: bottom = names(layout.bottom);
+	$: rows = [
+		{ slots: names(layout.keys.flat()), columns: device.columns },
+		{ slots: names(layout.encoders), columns: device.encoders },
+	];
 
 	$: find = (slot: string) => changes.find((change) => change.slot == slot);
 	$: label = (slot: string) => {
@@ -32,9 +36,9 @@
 </script>
 
 <div class="flex flex-col gap-3 p-5 rounded-[2rem] bg-deck shadow-deck" style:width="{device.columns * 96}px">
-	{#each rows as slots}
+	{#each rows as { slots, columns }}
 		{#if slots.length > 0}
-			<div class="grid gap-3" style:grid-template-columns="repeat({slots.length == keys ? device.columns : slots.length}, minmax(0, 1fr))">
+			<div class="grid gap-3" style:grid-template-columns="repeat({columns}, minmax(0, 1fr))">
 				{#each slots as slot (slot)}
 					{@const change = find(slot)}
 					<button

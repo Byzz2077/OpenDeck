@@ -8,6 +8,7 @@
 
 	import Key from "./Key.svelte";
 
+	import { deckLayout, type Slot } from "$lib/deckLayout";
 	import { t } from "$lib/i18n";
 	import { describeSlot, slotsOf } from "$lib/keyPanel";
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
@@ -19,7 +20,6 @@
 
 	export let device: DeviceInfo;
 	export let profile: Profile;
-
 	export let selectedDevice: string;
 
 	type UpdateStateEvent = { context: string; contents: ActionInstance | null };
@@ -52,7 +52,20 @@
 		profile = profile;
 	}
 
-	function handleDragStart({ dataTransfer }: DragEvent, controller: string, position: number) {
+	async function createInstance(destination: Context, action: Action) {
+		if (slotsOf(profile, destination.controller)[destination.position]) return;
+		put(destination, await withLatestState(destination, () => invoke("create_instance", { context: destination, action })));
+	}
+
+	/** Moves or copies an instance. Nothing happens if it can't be used there, or if the destination is not empty. */
+	async function moveInstance(source: Context, destination: Context, retain: boolean) {
+		const moved = await withLatestState(destination, () => invoke("move_instance", { source, destination, retain }));
+		if (!moved) return;
+		put(destination, moved);
+		if (!retain) put(source, null);
+	}
+
+	function handleDragStart({ dataTransfer }: DragEvent, { controller, position }: Slot) {
 		if (!dataTransfer) return;
 		dataTransfer.effectAllowed = "move";
 		dataTransfer.setData("controller", controller);
@@ -66,24 +79,16 @@
 		else if (event.dataTransfer.types.includes("controller")) event.dataTransfer.dropEffect = "move";
 	}
 
-	async function handleDrop({ dataTransfer }: DragEvent, controller: string, position: number) {
-		let context = { device: device.id, profile: profile.id, controller, position };
-		if (dataTransfer?.getData("action")) {
-			let action = JSON.parse(dataTransfer?.getData("action"));
-			if (slotsOf(profile, controller)[position]) return;
-			const create: InstanceRequest = () => invoke("create_instance", { context, action });
-			put(context, await withLatestState(context, create));
-		} else if (dataTransfer?.getData("controller")) {
-			let oldController = dataTransfer?.getData("controller");
-			let oldPosition = parseInt(dataTransfer?.getData("position"));
-			const source = { device: device.id, profile: profile.id, controller: oldController, position: oldPosition };
-			const move: InstanceRequest = () => invoke("move_instance", { source, destination: context, retain: false });
-			let response = await withLatestState(context, move);
-			if (response) {
-				put(context, response);
-				put(source, null);
-			}
-		}
+	async function handleDrop({ dataTransfer }: DragEvent, destination: Context) {
+		const action = dataTransfer?.getData("action");
+		const controller = dataTransfer?.getData("controller");
+		if (action) await createInstance(destination, JSON.parse(action));
+		else if (controller) await moveInstance({ ...destination, controller, position: parseInt(dataTransfer!.getData("position")) }, destination, false);
+	}
+
+	async function handlePaste(item: CopiedItem, destination: Context) {
+		if (item.type == "action") await createInstance(destination, item.action);
+		else await moveInstance(item.source, destination, true);
 	}
 
 	/** Adds an action to a slot, in place of the one it has, and selects it. */
@@ -102,19 +107,6 @@
 		if (created) $inspectedInstance = created.context;
 	}
 
-	async function handlePaste(item: CopiedItem, destination: Context) {
-		if (item.type == "action") {
-			if (slotsOf(profile, destination.controller)[destination.position]) return;
-			const create: InstanceRequest = () => invoke("create_instance", { context: destination, action: item.action });
-			put(destination, await withLatestState(destination, create));
-			return;
-		}
-
-		const move: InstanceRequest = () => invoke("move_instance", { source: item.source, destination, retain: true });
-		let response = await withLatestState(destination, move);
-		if (response) put(destination, response);
-	}
-
 	// The deck grows and shrinks to fit the space it is given.
 	const KEY_SIZE = 132;
 	const TOUCHPOINT_ROW_HEIGHT = 92;
@@ -128,179 +120,143 @@
 	$: fit = Math.min((availableWidth - 48) / deckWidth, (availableHeight - 32) / deckHeight, MAX_ZOOM);
 	$: zoom = Math.max(Math.min(fit, Math.max(fit * $deckScale, MIN_ZOOM)), MIN_ZOOM);
 
-	// Grid navigation: track focused cell and compute row lengths for arrow key movement.
-	let focusedRow = 0;
-	let focusedCol = 0;
+	// The slots only change with the device or the profile, and not each time something in the profile is edited, as all keys would be
+	// drawn and sent to the device again.
+	$: profileId = profile.id;
+	$: layout = deckLayout(device);
+	$: describe = (slot: Slot) => {
+		const context: Context = { device: device.id, profile: profileId, ...slot };
+		return { context, place: describeSlot(context, device, $t) };
+	};
+	$: keyRows = layout.keys.map((row, r) =>
+		row.map((slot, c) => ({ ...describe(slot), label: `${$t("device_view.key")} ${String.fromCharCode(65 + r)}${c + 1}` })),
+	);
+	$: encoders = layout.encoders.map(describe);
+	$: bottom = layout.bottom.map(describe);
+	$: keySize = device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144;
 
-	$: gridRowLengths = [
-		...Array(device.rows).fill(device.columns),
-		...(device.encoders > 0 ? [device.encoders] : []),
-		...(device.touchpoints > 0 || device.infobars > 0 ? [device.touchpoints + device.infobars] : []),
-	];
-	$: encoderRowIndex = device.rows;
-	$: touchpointRowIndex = device.rows + (device.encoders > 0 ? 1 : 0);
-	$: keypadRowWidth = device.columns * KEY_SIZE;
+	// Only one slot can be reached with Tab. The arrow keys move between them, in rows of different lengths.
+	let focused = 0;
+	$: rowLengths = [...layout.keys, layout.encoders, layout.bottom].map((row) => row.length).filter((length) => length > 0);
 
-	function flatIndexFromRowCol(row: number, col: number): number {
-		let index = 0;
-		for (let r = 0; r < row; r++) index += gridRowLengths[r];
-		return index + col;
-	}
-
-	function rowColFromFlatIndex(flatIndex: number): [number, number] {
-		let remaining = flatIndex;
-		for (let r = 0; r < gridRowLengths.length; r++) {
-			if (remaining < gridRowLengths[r]) return [r, remaining];
-			remaining -= gridRowLengths[r];
+	function neighbour(key: string): number | undefined {
+		let row = 0;
+		let start = 0;
+		while (focused >= start + rowLengths[row]) start += rowLengths[row++];
+		const column = focused - start;
+		const end = start + rowLengths[row] - 1;
+		switch (key) {
+			case "ArrowRight":
+				return Math.min(focused + 1, end);
+			case "ArrowLeft":
+				return Math.max(focused - 1, start);
+			case "ArrowDown":
+				return row + 1 < rowLengths.length ? end + 1 + Math.min(column, rowLengths[row + 1] - 1) : focused;
+			case "ArrowUp":
+				return row > 0 ? start - rowLengths[row - 1] + Math.min(column, rowLengths[row - 1] - 1) : focused;
+			case "Home":
+				return start;
+			case "End":
+				return end;
 		}
-		return [0, 0];
 	}
+
+	const cellsOf = (grid: EventTarget | null) => [...(grid as HTMLElement).querySelectorAll<HTMLElement>("[role='gridcell']")];
 
 	function handleGridKeydown(event: KeyboardEvent) {
-		const target = event.target as HTMLElement;
-		if (target.getAttribute("role") !== "gridcell") return;
-		if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-
+		if ((event.target as HTMLElement).getAttribute("role") != "gridcell") return;
+		const next = neighbour(event.key);
+		if (next == undefined) return;
 		event.preventDefault();
 		event.stopPropagation();
-
-		let newRow = focusedRow;
-		let newCol = focusedCol;
-
-		switch (event.key) {
-			case "ArrowRight":
-				newCol = Math.min(focusedCol + 1, gridRowLengths[focusedRow] - 1);
-				break;
-			case "ArrowLeft":
-				newCol = Math.max(focusedCol - 1, 0);
-				break;
-			case "ArrowDown":
-				newRow = Math.min(focusedRow + 1, gridRowLengths.length - 1);
-				newCol = Math.min(focusedCol, gridRowLengths[newRow] - 1);
-				break;
-			case "ArrowUp":
-				newRow = Math.max(focusedRow - 1, 0);
-				newCol = Math.min(focusedCol, gridRowLengths[newRow] - 1);
-				break;
-			case "Home":
-				newCol = 0;
-				break;
-			case "End":
-				newCol = gridRowLengths[focusedRow] - 1;
-				break;
-		}
-
-		if (newRow === focusedRow && newCol === focusedCol) return;
-
-		focusedRow = newRow;
-		focusedCol = newCol;
-
-		const grid = event.currentTarget as HTMLElement;
-		const cells = grid.querySelectorAll("[role='gridcell']");
-		(cells[flatIndexFromRowCol(newRow, newCol)] as HTMLElement)?.focus();
+		if (next != focused) cellsOf(event.currentTarget)[next]?.focus();
 	}
 
 	function handleGridFocusin(event: FocusEvent) {
-		const grid = event.currentTarget as HTMLElement;
-		const cells = Array.from(grid.querySelectorAll("[role='gridcell']"));
-		const index = cells.indexOf(event.target as Element);
-		if (index === -1) return;
-		[focusedRow, focusedCol] = rowColFromFlatIndex(index);
+		const index = cellsOf(event.currentTarget).indexOf(event.target as HTMLElement);
+		if (index != -1) focused = index;
 	}
 </script>
 
-{#key device}
-	<span id="grid-description" class="sr-only">{$t("device_view.grid_description")}</span>
-	<div
-		class="flex grow min-h-0 outline-none"
-		class:overflow-auto={fit < MIN_ZOOM}
-		class:hidden={$inspectedParentAction || selectedDevice != device.id}
-		role="grid"
-		aria-label={device.name}
-		aria-describedby="grid-description"
-		tabindex="-1"
-		bind:clientWidth={availableWidth}
-		bind:clientHeight={availableHeight}
-		on:click={() => inspectedInstance.set(null)}
-		on:keyup={() => inspectedInstance.set(null)}
-		on:keydown|capture={handleGridKeydown}
-		on:focusin={handleGridFocusin}
-	>
-		<div class="deck-floor shrink-0 w-fit m-auto rounded-[2.25rem] bg-deck shadow-deck" style:padding="{DECK_PADDING}px" style:zoom role="presentation">
-			<div class="flex flex-col" role="rowgroup">
-				{#each { length: device.rows } as _, r}
-					<div class="flex flex-row" role="row">
-						{#each { length: device.columns } as _, c}
-							<Key
-								context={{ device: device.id, profile: profile.id, controller: "Keypad", position: r * device.columns + c }}
-								place={describeSlot({ device: device.id, profile: profile.id, controller: "Keypad", position: r * device.columns + c }, device, $t)}
-								bind:inslot={profile.keys[r * device.columns + c]}
-								on:dragover={handleDragOver}
-								on:drop={(event) => handleDrop(event, "Keypad", r * device.columns + c)}
-								on:dragstart={(event) => handleDragStart(event, "Keypad", r * device.columns + c)}
-								{handlePaste}
-								size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
-								label="{$t('device_view.key')} {String.fromCharCode(65 + r)}{c + 1}"
-								tabindex={focusedRow === r && focusedCol === c ? 0 : -1}
-							/>
-						{/each}
-					</div>
-				{/each}
-			</div>
+<span id="grid-description" class="sr-only">{$t("device_view.grid_description")}</span>
+<div
+	class="flex grow min-h-0 outline-none"
+	class:overflow-auto={fit < MIN_ZOOM}
+	class:hidden={$inspectedParentAction || selectedDevice != device.id}
+	role="grid"
+	aria-label={device.name}
+	aria-describedby="grid-description"
+	tabindex="-1"
+	bind:clientWidth={availableWidth}
+	bind:clientHeight={availableHeight}
+	on:click={() => inspectedInstance.set(null)}
+	on:keyup={() => inspectedInstance.set(null)}
+	on:keydown|capture={handleGridKeydown}
+	on:focusin={handleGridFocusin}
+>
+	<div class="deck-floor shrink-0 w-fit m-auto rounded-[2.25rem] bg-deck shadow-deck" style:padding="{DECK_PADDING}px" style:zoom role="presentation">
+		<div class="flex flex-col" role="rowgroup">
+			{#each keyRows as row, r}
+				<div class="flex flex-row" role="row">
+					{#each row as { context, place, label }, c}
+						<Key
+							{context}
+							{place}
+							{label}
+							inslot={profile.keys[context.position]}
+							on:clear={() => put(context, null)}
+							on:dragover={handleDragOver}
+							on:drop={(event) => handleDrop(event, context)}
+							on:dragstart={(event) => handleDragStart(event, context)}
+							{handlePaste}
+							size={keySize}
+							tabindex={focused == r * device.columns + c ? 0 : -1}
+						/>
+					{/each}
+				</div>
+			{/each}
+		</div>
 
-			<div class="flex flex-row justify-between" role="row" style={`width: ${keypadRowWidth}px;`}>
-				{#each { length: device.encoders } as _, i}
-					<Key
-						context={{ device: device.id, profile: profile.id, controller: "Encoder", position: i }}
-						place={describeSlot({ device: device.id, profile: profile.id, controller: "Encoder", position: i }, device, $t)}
-						bind:inslot={profile.sliders[i]}
-						on:dragover={handleDragOver}
-						on:drop={(event) => handleDrop(event, "Encoder", i)}
-						on:dragstart={(event) => handleDragStart(event, "Encoder", i)}
-						{handlePaste}
-						size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
-						label="{$t('device_view.encoder')} {i + 1}"
-						tabindex={focusedRow === encoderRowIndex && focusedCol === i ? 0 : -1}
-					/>
-				{/each}
-			</div>
+		<div class="flex flex-row justify-between" role="row" style:width="{device.columns * KEY_SIZE}px">
+			{#each encoders as { context, place }, i}
+				<Key
+					{context}
+					{place}
+					label={place}
+					inslot={profile.sliders[context.position]}
+					on:clear={() => put(context, null)}
+					on:dragover={handleDragOver}
+					on:drop={(event) => handleDrop(event, context)}
+					on:dragstart={(event) => handleDragStart(event, context)}
+					{handlePaste}
+					size={keySize}
+					tabindex={focused == device.rows * device.columns + i ? 0 : -1}
+				/>
+			{/each}
+		</div>
 
-			<div class="flex flex-row items-center" class:pt-2={device.touchpoints > 0} role="row">
-				{#each { length: device.touchpoints } as _, i}
-					<!-- On the Stream Deck Neo, the infobar display sits physically between the two touchpoints. -->
-					{#if device.infobars > 0 && i === 1}
-						{#each { length: device.infobars } as _, j}
-							<div class="px-3.5 py-[3.5px]">
-								<Key
-									context={{ device: device.id, profile: profile.id, controller: "Infobar", position: j }}
-									place={describeSlot({ device: device.id, profile: profile.id, controller: "Infobar", position: j }, device, $t)}
-									bind:inslot={profile.infobars[j]}
-									on:dragover={handleDragOver}
-									on:drop={(event) => handleDrop(event, "Infobar", j)}
-									on:dragstart={(event) => handleDragStart(event, "Infobar", j)}
-									{handlePaste}
-									size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
-									width={248}
-									height={58}
-								/>
-							</div>
-						{/each}
-					{/if}
+		<div class="flex flex-row items-center" class:pt-2={device.touchpoints > 0} role="row">
+			{#each bottom as { context, place }, i}
+				{@const isInfobar = context.controller == "Infobar"}
+				<div class={isInfobar ? "px-3.5 py-[3.5px]" : ""}>
 					<Key
-						context={{ device: device.id, profile: profile.id, controller: "Keypad", position: device.rows * device.columns + i }}
-						place={describeSlot({ device: device.id, profile: profile.id, controller: "Keypad", position: device.rows * device.columns + i }, device, $t)}
-						bind:inslot={profile.keys[device.rows * device.columns + i]}
+						{context}
+						{place}
+						label={place}
+						inslot={slotsOf(profile, context.controller)[context.position]}
+						on:clear={() => put(context, null)}
 						on:dragover={handleDragOver}
-						on:drop={(event) => handleDrop(event, "Keypad", device.rows * device.columns + i)}
-						on:dragstart={(event) => handleDragStart(event, "Keypad", device.rows * device.columns + i)}
+						on:drop={(event) => handleDrop(event, context)}
+						on:dragstart={(event) => handleDragStart(event, context)}
 						{handlePaste}
-						size={device.id.startsWith("sd-") && device.rows == 4 && device.columns == 8 ? 192 : 144}
-						isTouchPoint
-						label="{$t('device_view.touchpoint')} {i + 1}"
-						tabindex={focusedRow === touchpointRowIndex && focusedCol === i ? 0 : -1}
+						size={keySize}
+						width={isInfobar ? 248 : keySize}
+						height={isInfobar ? 58 : keySize}
+						isTouchPoint={!isInfobar}
+						tabindex={focused == device.rows * device.columns + device.encoders + i ? 0 : -1}
 					/>
-				{/each}
-			</div>
+				</div>
+			{/each}
 		</div>
 	</div>
-{/key}
+</div>

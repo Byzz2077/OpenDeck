@@ -41,7 +41,7 @@ src-tauri/src/              # Rust backend
 └── application_watcher.rs  # Auto-switch profiles based on active window
 
 src/                        # SvelteKit frontend
-├── lib/                    # TypeScript types mirroring Rust structs
+├── lib/                    # TypeScript types mirroring Rust structs, and everything that is not a component
 ├── components/             # Svelte UI components
 └── routes/                 # SvelteKit routing (currently single-page app)
 
@@ -85,6 +85,10 @@ An `ActionContext` extends this with an action instance index for nested actions
 - **Frontend**:
   - Svelte stores (`propertyInspector.ts`): `inspectedInstance`, `copiedContext`, `openContextMenu` for UI state
   - Tauri `invoke()` for backend calls - returns Promises with typed results
+  - Tauri events in components: `listenWhileMounted()` (`events.ts`), which stops listening with the component
+  - Values kept in `localStorage`: `persisted()` (`persisted.ts`)
+  - Arrangement of keys, dials and touch points: `deckLayout()` (`deckLayout.ts`), for everything that shows a deck
+  - Logic without Svelte or Tauri goes into its own file in `lib/`, so that `tests/` can import it
 - **Persistence**: JSON files in config dir (see `store/mod.rs`), with `.temp` and `.bak` for crash recovery
 
 ### Plugin Communication

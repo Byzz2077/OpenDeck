@@ -11,6 +11,7 @@
 	import Switch from "./Switch.svelte";
 
 	import { assistant, type Draft, type DraftChange, instanceIn, isOpen, parseSlot } from "$lib/assistant";
+	import { showError, showMessage } from "$lib/dialogs";
 	import { t } from "$lib/i18n";
 	import { actionCategories, describeSlot } from "$lib/keyPanel";
 	import { openProfile } from "$lib/openProfiles";
@@ -20,7 +21,6 @@
 	import { discoverQuery, selectedDraft, view } from "$lib/view";
 
 	import { invoke } from "@tauri-apps/api/core";
-	import { message } from "@tauri-apps/plugin-dialog";
 
 	export let devices: { [id: string]: DeviceInfo };
 	export let selectedDevice: string;
@@ -105,8 +105,8 @@
 		busy = true;
 		try {
 			await action();
-		} catch (error: any) {
-			message(String(error), { title: $t("assistant.failed"), buttons: { ok: $t("dialog.ok") } });
+		} catch (error) {
+			showError($t("assistant.failed"), error);
 		} finally {
 			busy = false;
 		}
@@ -141,7 +141,7 @@
 				if (other) await openProfile(draft.device, other);
 			}
 			const kept: number = await invoke("undo_draft", { id: draft.id });
-			if (kept > 0) message($t("assistant.undo.kept", { n: kept }), { title: draft.title, buttons: { ok: $t("dialog.ok") } });
+			if (kept > 0) showMessage(draft.title, $t("assistant.undo.kept", { n: kept }));
 		});
 
 	const tryOut = ({ device }: Draft, id: string) =>

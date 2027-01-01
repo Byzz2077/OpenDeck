@@ -125,7 +125,7 @@
 				{/if}
 				{#each Object.entries(devices) as [id, device] (id)}
 					{#if device && $openProfiles[id]}
-						<DeviceView bind:device bind:profile={$openProfiles[id]} bind:selectedDevice bind:this={deviceViews[id]} />
+						<DeviceView {device} bind:profile={$openProfiles[id]} {selectedDevice} bind:this={deviceViews[id]} />
 					{/if}
 				{/each}
 				{#if Object.keys(devices).length == 0}

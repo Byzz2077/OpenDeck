@@ -8,6 +8,7 @@
 
 	import { t } from "$lib/i18n";
 	import { copiedItem, inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
+	import { focusItem, moveFocus } from "$lib/rovingFocus";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { onMount, tick } from "svelte";
@@ -20,11 +21,9 @@
 		$inspectedParentAction = null;
 	}
 
+	const ITEM = "[role='listitem']";
 	let listEl: HTMLDivElement;
-	onMount(() => {
-		const first = listEl?.querySelector("[role='listitem']") as HTMLElement | null;
-		first?.focus();
-	});
+	onMount(() => listEl.querySelector<HTMLElement>(ITEM)?.focus());
 
 	// Kept while this view closes, as the store is cleared before it is gone.
 	let parent = $inspectedParentAction!;
@@ -32,6 +31,7 @@
 	$: parentInstance = profile.keys[parent.position];
 	$: children = parentInstance?.children ?? [];
 	$: parentUuid = parentInstance?.action.uuid;
+	$: title = $t(parentUuid == "opendeck.toggleaction" ? "parent_action_view.toggle" : "parent_action_view.multi");
 	$: parentContext = parentInstance?.context;
 	$: parentSettings = parentInstance?.settings;
 
@@ -67,24 +67,13 @@
 		await invoke("remove_instance", { context: children[index].context });
 		children.splice(index, 1);
 		profile.keys[parent.position]!.children = children;
-
-		if (index == 0) {
-			profile.keys[parent.position]!.settings.delays?.splice(0, 1);
-		} else {
-			profile.keys[parent.position]!.settings.delays?.splice(index - 1, 1);
-		}
+		// The delay before a step goes with it, or the one after it if it is the first.
+		profile.keys[parent.position]!.settings.delays?.splice(Math.max(index - 1, 0), 1);
 
 		if (!refocus) return;
 
 		await tick();
-		const items = Array.from(listEl?.querySelectorAll("[role='listitem']") ?? []) as HTMLElement[];
-		if (items.length == 0) return;
-
-		const targetIndex = children.length == 0 ? 0 : Math.min(index, children.length - 1);
-		for (let i = 0; i < items.length; i++) {
-			items[i].tabIndex = i == targetIndex ? 0 : -1;
-		}
-		items[targetIndex]?.focus();
+		focusItem([...listEl.querySelectorAll<HTMLElement>(ITEM)], Math.max(0, Math.min(index, children.length - 1)));
 	}
 
 	async function setDelay(index: number, event: Event) {
@@ -93,48 +82,17 @@
 		const settings = await invoke<any>("set_child_delay", { parentContext, index, delayMs: val });
 		profile.keys[parent.position]!.settings = settings;
 	}
-
-	function handleListKeydown(event: KeyboardEvent) {
-		if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
-		const list = event.currentTarget as HTMLElement;
-		const items = Array.from(list.querySelectorAll("[role='listitem']"));
-		const currentIndex = items.indexOf(document.activeElement?.closest("[role='listitem']") as Element);
-		if (currentIndex == -1) return;
-
-		event.preventDefault();
-
-		let newIndex = currentIndex;
-		switch (event.key) {
-			case "ArrowDown":
-				newIndex = Math.min(currentIndex + 1, items.length - 1);
-				break;
-			case "ArrowUp":
-				newIndex = Math.max(currentIndex - 1, 0);
-				break;
-			case "Home":
-				newIndex = 0;
-				break;
-			case "End":
-				newIndex = items.length - 1;
-				break;
-		}
-
-		if (newIndex == currentIndex) return;
-		(items[currentIndex] as HTMLElement).tabIndex = -1;
-		(items[newIndex] as HTMLElement).tabIndex = 0;
-		(items[newIndex] as HTMLElement).focus();
-	}
 </script>
 
 <svelte:window
 	on:keydown={(event) => {
-		if (event.key == "Escape") close();
+		if (event.key == "Escape" && !event.defaultPrevented) close();
 	}}
 />
 
 <div class="px-6 pt-6 pb-4 text-neutral-300">
 	<button class="float-right text-xl" on:click={close} aria-label={$t("settings.close")}>✕</button>
-	<h1 class="font-semibold text-2xl">{parentUuid == "opendeck.toggleaction" ? $t("parent_action_view.toggle") : $t("parent_action_view.multi")}</h1>
+	<h1 class="font-semibold text-2xl">{title}</h1>
 </div>
 
 <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
@@ -143,8 +101,8 @@
 	class="flex flex-col grow min-h-0 overflow-auto"
 	on:click={() => ($inspectedInstance = $inspectedParentAction)}
 	role="list"
-	aria-label="{parentUuid == 'opendeck.toggleaction' ? $t('parent_action_view.toggle') : $t('parent_action_view.multi')} {$t('parent_action_view.children')}"
-	on:keydown={handleListKeydown}
+	aria-label="{title} {$t('parent_action_view.children')}"
+	on:keydown={(event) => moveFocus(event, ITEM)}
 >
 	{#each children as instance, index}
 		<!-- svelte-ignore a11y-no-noninteractive-tabindex a11y-no-noninteractive-element-interactions -->
@@ -166,11 +124,7 @@
 				scale={3 / 4}
 				role="presentation"
 				tabindex={-1}
-				label={(parentUuid == "opendeck.toggleaction" ? $t("parent_action_view.toggle") : $t("parent_action_view.multi")) +
-					" " +
-					$t("parent_action_view.child") +
-					" " +
-					(index + 1)}
+				label="{title} {$t('parent_action_view.child')} {index + 1}"
 			/>
 			<p class="ml-4 text-xl text-neutral-300">{instance.action.name}</p>
 			<button

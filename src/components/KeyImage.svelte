@@ -5,21 +5,19 @@
 
 	/** Shows what a key looks like, without being connected to a device. */
 	export let instance: ActionInstance | null;
+	/** The state to show, if it is not the current one. */
+	export let index: number | undefined = undefined;
 	export let wide: boolean = false;
 
 	let canvas: HTMLCanvasElement;
 	const lock = new CanvasLock();
-	$: if (canvas) render(instance);
-	async function render(instance: ActionInstance | null) {
+	$: if (canvas) render(instance, index ?? instance?.current_state ?? 0);
+	async function render(instance: ActionInstance | null, index: number) {
 		const unlock = await lock.lock();
 		try {
-			const index = instance?.current_state ?? 0;
 			const state = instance?.states[index];
-			if (instance && state) {
-				await renderImage(canvas, null, state, instance.action.states[index]?.image ?? instance.action.icon, false, false, true, false, false, 0);
-			} else {
-				clearCanvas(canvas);
-			}
+			if (instance && state) await renderImage(canvas, state, instance.action.states[index]?.image ?? instance.action.icon);
+			else clearCanvas(canvas);
 		} finally {
 			unlock();
 		}
@@ -29,5 +27,5 @@
 {#if wide}
 	<canvas bind:this={canvas} class="block w-full h-full" width={496} height={116} aria-hidden="true" />
 {:else}
-	<canvas bind:this={canvas} class="block w-full h-full" width={192} height={192} aria-hidden="true" />
+	<canvas bind:this={canvas} class="block w-full h-full" width={240} height={240} aria-hidden="true" />
 {/if}

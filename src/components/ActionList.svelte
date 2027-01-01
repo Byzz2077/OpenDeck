@@ -1,13 +1,15 @@
 <script lang="ts">
 	import type { Action } from "$lib/Action";
+	import type { Plugin } from "$lib/Plugin";
 
 	import CaretRight from "phosphor-svelte/lib/CaretRight";
 	import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
 
 	import { t } from "$lib/i18n";
 	import { actionCategories } from "$lib/keyPanel";
-	import { getWebserverUrl } from "$lib/ports";
 	import { copiedItem } from "$lib/propertyInspector";
+	import { getImage } from "$lib/rendererHelper";
+	import { markReachable, moveFocus } from "$lib/rovingFocus";
 	import { localisations } from "$lib/settings";
 	import { PRODUCT_NAME } from "$lib/singletons";
 
@@ -22,8 +24,9 @@
 	/** Fires "add" when an action is chosen by clicking it instead of dragging it. */
 	const dispatch = createEventDispatcher<{ add: Action }>();
 
-	let categories: { [name: string]: { icon?: string; actions: Action[] } } = {};
-	let plugins: any[] = [];
+	type Category = { icon?: string; actions: Action[] };
+	let categories: { [name: string]: Category } = {};
+	let plugins: Plugin[] = [];
 	export async function reload() {
 		categories = await invoke("get_categories");
 		$actionCategories = Object.fromEntries(Object.entries(categories).flatMap(([name, { actions }]) => actions.map(({ uuid }) => [uuid, name])));
@@ -32,65 +35,29 @@
 	reload();
 
 	let query: string = "";
-	let filteredCategories: [string, { icon?: string; actions: Action[] }][] = [];
-	$: {
-		let lowerCaseQuery = query.toLowerCase().trim();
-		filteredCategories = Object.entries(categories)
-			.sort((a, b) => (a[0] == PRODUCT_NAME ? -1 : b[0] == PRODUCT_NAME ? 1 : a[0].localeCompare(b[0])))
-			.map(([categoryName, { icon, actions }]): [string, { icon?: string; actions: Action[] }] => {
-				if (!categoryName.toLowerCase().includes(lowerCaseQuery)) {
-					actions = actions.filter((action) => action.name.toLowerCase().includes(lowerCaseQuery));
-				}
-				return [categoryName, { icon, actions }];
-			})
-			.filter(([_, { actions }]) => actions.length > 0);
+	$: search = query.toLowerCase().trim();
+	$: nameOf = ({ plugin, uuid, name }: Action): string => $localisations?.[plugin]?.[uuid]?.Name ?? name;
+	$: matches = (action: Action) => [action.name, nameOf(action)].some((name) => name.toLowerCase().includes(search));
+	$: shownCategories = Object.entries(categories)
+		.sort(([a], [b]) => Number(b == PRODUCT_NAME) - Number(a == PRODUCT_NAME) || a.localeCompare(b))
+		.map(([name, category]) => ({
+			name,
+			icon: iconOf(category, plugins),
+			actions: name.toLowerCase().includes(search) ? category.actions : category.actions.filter(matches),
+		}))
+		.filter(({ actions }) => actions.length > 0);
+
+	/** Categories without an icon have the one of their plugin, if all of their actions are from the same one. */
+	function iconOf({ icon, actions }: Category, plugins: Plugin[]): string | undefined {
+		if (icon) return icon;
+		const plugin = actions[0]?.plugin;
+		return actions.every((action) => action.plugin == plugin) ? plugins.find(({ id }) => id == plugin)?.icon : undefined;
 	}
 
-	function handleListKeydown(event: KeyboardEvent) {
-		if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-		const list = event.currentTarget as HTMLElement;
-		const items = Array.from(list.querySelectorAll("[role='option']"));
-		const currentIndex = items.indexOf(event.target as Element);
-		if (currentIndex == -1) return;
-
-		event.preventDefault();
-
-		let newIndex = currentIndex;
-		switch (event.key) {
-			case "ArrowRight":
-				newIndex = Math.min(currentIndex + 1, items.length - 1);
-				break;
-			case "ArrowLeft":
-				newIndex = Math.max(currentIndex - 1, 0);
-				break;
-			case "ArrowDown":
-				newIndex = Math.min(currentIndex + COLUMNS, items.length - 1);
-				break;
-			case "ArrowUp":
-				newIndex = Math.max(currentIndex - COLUMNS, 0);
-				break;
-			case "Home":
-				newIndex = 0;
-				break;
-			case "End":
-				newIndex = items.length - 1;
-				break;
-		}
-
-		if (newIndex == currentIndex) return;
-		(items[currentIndex] as HTMLElement).tabIndex = -1;
-		(items[newIndex] as HTMLElement).tabIndex = 0;
-		(items[newIndex] as HTMLElement).focus();
-	}
-
-	function handleListFocusin(event: FocusEvent) {
-		const list = event.currentTarget as HTMLElement;
-		const items = Array.from(list.querySelectorAll("[role='option']"));
-		const index = items.indexOf(event.target as Element);
-		if (index == -1) return;
-		for (let i = 0; i < items.length; i++) {
-			(items[i] as HTMLElement).tabIndex = i == index ? 0 : -1;
-		}
+	function handleListFocusin({ currentTarget, target }: FocusEvent) {
+		const items = [...(currentTarget as HTMLElement).querySelectorAll<HTMLElement>("[role='option']")];
+		const index = items.indexOf(target as HTMLElement);
+		if (index != -1) markReachable(items, index);
 	}
 </script>
 
@@ -108,21 +75,13 @@
 
 	<span id="action-list-hint" class="sr-only">{$t("action_list.hint")}</span>
 	<div class="grow min-h-0 panel-scroll select-none">
-		{#each filteredCategories as [name, { icon, actions }] (name)}
+		{#each shownCategories as { name, icon, actions } (name)}
 			<details open={name == PRODUCT_NAME || query.trim() != ""}>
 				<summary
 					class="flex flex-row items-center gap-2 px-3 py-2.5 font-medium text-neutral-200 hover:bg-neutral-700 transition-colors rounded-xl cursor-pointer"
 				>
-					{#if icon || (actions[0] && plugins.find((x) => x.id == actions[0].plugin) && categories[name].actions.every((x) => x.plugin == actions[0].plugin))}
-						<img
-							src={icon
-								? !icon.startsWith("opendeck/")
-									? getWebserverUrl(icon)
-									: icon.replace("opendeck", "")
-								: getWebserverUrl(plugins.find((x) => x.id == actions[0].plugin).icon)}
-							alt={name}
-							class="w-5 h-5 rounded-xs"
-						/>
+					{#if icon}
+						<img src={getImage(icon, undefined)} alt="" class="w-5 h-5 rounded-xs" />
 					{/if}
 					<span class="grow truncate">{name}</span>
 					<span class="text-sm text-neutral-400">{actions.length}</span>
@@ -134,7 +93,7 @@
 					aria-label={name}
 					aria-describedby="action-list-hint"
 					tabindex="-1"
-					on:keydown={handleListKeydown}
+					on:keydown={(event) => moveFocus(event, "[role='option']", COLUMNS)}
 					on:focusin={handleListFocusin}
 				>
 					{#each actions as action, i}
@@ -146,7 +105,7 @@
 							role="option"
 							aria-selected="false"
 							tabindex={i == 0 ? 0 : -1}
-							aria-label={$localisations?.[action.plugin]?.[action.uuid]?.Name ?? action.name}
+							aria-label={nameOf(action)}
 							on:dragstart={(event) => {
 								if (!event.dataTransfer) return;
 								event.dataTransfer.effectAllowed = "copy";
@@ -160,14 +119,8 @@
 								}
 							}}
 						>
-							<img
-								src={!action.icon.startsWith("opendeck/") ? getWebserverUrl(action.icon) : action.icon.replace("opendeck", "")}
-								alt=""
-								class="w-12 h-12 object-cover bg-key rounded-xl pointer-events-none"
-							/>
-							<span class="w-full text-xs leading-tight font-medium text-neutral-200 line-clamp-2 wrap-anywhere"
-								>{$localisations?.[action.plugin]?.[action.uuid]?.Name ?? action.name}</span
-							>
+							<img src={getImage(action.icon, undefined)} alt="" class="w-12 h-12 object-cover bg-key rounded-xl pointer-events-none" />
+							<span class="w-full text-xs leading-tight font-medium text-neutral-200 line-clamp-2 wrap-anywhere">{nameOf(action)}</span>
 						</div>
 					{/each}
 				</div>
