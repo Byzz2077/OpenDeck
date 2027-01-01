@@ -255,9 +255,7 @@ If you have already donated, thank you so much for your support!"#,
 			tokio::spawn(async {
 				loop {
 					tokio::time::sleep(SAVE_PROBE).await;
-					if let Err(error) = store::profiles::flush_stale_profiles().await {
-						log::error!("Failed to flush stale profiles: {error}");
-					}
+					store::profiles::flush_stale_profiles().await;
 				}
 			});
 
@@ -465,11 +463,7 @@ If you have already donated, thank you so much for your support!"#,
 				futures::executor::block_on(tokio::task::unconstrained(plugins::deactivate_plugins()));
 			}
 
-			let flush_future = store::profiles::flush_stale_profiles();
-			match futures::executor::block_on(tokio::task::unconstrained(flush_future)) {
-				Ok(_) => log::info!("Successfully flushed all stale profiles on exit"),
-				Err(error) => log::error!("Failed to flush stale profiles on exit: {error}"),
-			}
+			futures::executor::block_on(tokio::task::unconstrained(store::profiles::flush_stale_profiles()));
 
 			tokio::spawn(elgato::reset_devices());
 			if APTABASE_REGISTERED.load(std::sync::atomic::Ordering::Relaxed) {

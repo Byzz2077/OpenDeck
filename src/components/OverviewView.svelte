@@ -7,13 +7,13 @@
 
 	import { t } from "$lib/i18n";
 	import { describeSlot } from "$lib/keyPanel";
+	import { openProfile } from "$lib/openProfiles";
 	import { groupColour, type GroupColours } from "$lib/profileColours";
 	import { arrangeGroups, findLinks, type ProfileLink } from "$lib/profileLinks";
 	import { profileLists } from "$lib/profileLists";
 	import { profileName } from "$lib/profileNames";
 	import { profilePreviews } from "$lib/profilePreviews";
 	import { inspectedParentAction } from "$lib/propertyInspector";
-	import { profileManager } from "$lib/singletons";
 	import { view } from "$lib/view";
 
 	export let device: DeviceInfo;
@@ -47,7 +47,7 @@
 	async function open(id: string) {
 		$inspectedParentAction = null;
 		$view = "deck";
-		await $profileManager?.openProfile(id);
+		await openProfile(device.id, id);
 	}
 </script>
 

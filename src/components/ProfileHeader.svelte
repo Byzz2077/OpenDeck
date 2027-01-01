@@ -11,14 +11,13 @@
 	import PagesEditor from "./PagesEditor.svelte";
 
 	import { t } from "$lib/i18n";
-	import { chooseColour, type GroupColours, PROFILE_COLOURS } from "$lib/profileColours";
-	import { createPageSorter } from "$lib/pageSorter";
+	import { type GroupColours, PROFILE_COLOURS } from "$lib/profileColours";
+	import { openProfile } from "$lib/openProfiles";
+	import { createSorter } from "$lib/sorter";
 	import { changeProfiles, type ProfileChange, profileLists } from "$lib/profileLists";
 	import { fullName, profileName } from "$lib/profileNames";
-	import { profileManager } from "$lib/singletons";
 	import { deckScale, MAX_DECK_SCALE, MIN_DECK_SCALE, resizeDeck } from "$lib/view";
 
-	import { message } from "@tauri-apps/plugin-dialog";
 	import { flip } from "svelte/animate";
 
 	export let device: DeviceInfo;
@@ -40,13 +39,7 @@
 	$: colourKey = group?.pages[0].id ?? target;
 	$: colourName = colours[colourKey];
 
-	async function change(change: ProfileChange): Promise<string | undefined> {
-		try {
-			return await changeProfiles(device.id, change);
-		} catch (error: any) {
-			message(String(error?.message ?? error), { title: $t("profile_manager.failed"), buttons: { ok: $t("dialog.ok") } });
-		}
-	}
+	const change = (change: ProfileChange) => changeProfiles(device.id, change);
 
 	async function rename(input: HTMLInputElement) {
 		const name = input.value.trim();
@@ -59,10 +52,10 @@
 
 	async function addPage() {
 		const id = await change({ type: "add_page", id: target });
-		if (id) await $profileManager?.setProfile(id);
+		if (id) await openProfile(device.id, id);
 	}
 
-	const { order, dragged, sortable } = createPageSorter((pages) => change({ type: "sort_pages", pages }));
+	const { order, dragged, sortable } = createSorter((pages) => change({ type: "sort_pages", pages }));
 	$: if (!$dragged) $order = group?.pages.map(({ id }) => id) ?? [];
 	$: pageOf = (id: string) => group?.pages.find((page) => page.id == id);
 </script>
@@ -94,7 +87,7 @@
 			{#each draft.profiles.filter((other) => other.target != target) as { id, target: name } (id)}
 				<button
 					class="h-10 px-4 font-semibold text-neutral-200 bg-black/35 hover:bg-black/50 transition-colors rounded-full"
-					on:click={() => $profileManager?.setProfile(id)}
+					on:click={() => openProfile(device.id, id)}
 				>
 					{profileName(name, $profileLists[device.id])}
 				</button>
@@ -113,9 +106,9 @@
 							class="w-10 h-10 font-bold rounded-full touch-none transition-colors {$dragged ? 'cursor-grabbing' : ''} {$dragged == id
 								? 'relative z-10 scale-110 shadow-lg'
 								: ''} {id == profile.id ? 'bg-(--accent) text-neutral-800' : 'bg-black/35 hover:bg-black/50 text-neutral-200'}"
-							data-page={id}
+							data-item={id}
 							data-drag
-							on:click={() => $profileManager?.setProfile(id)}
+							on:click={() => openProfile(device.id, id)}
 							title={title || $t("pages.n", { n: index + 1 })}
 							aria-label={$t("pages.n", { n: index + 1 }) + (title ? `, ${title}` : "")}
 							aria-pressed={id == profile.id}
@@ -168,7 +161,7 @@
 					class:ring-offset-(--stage)={name == colourName}
 					style:background={accent}
 					on:click={() => {
-						chooseColour(device.id, colourKey, name);
+						change({ type: "set_colour", id: target, colour: name });
 						choosing = false;
 					}}
 					aria-label={$t("profile_colour.n", { n: i + 1 })}
@@ -200,6 +193,6 @@
 	</div>
 
 	{#if editingPages && group && !draft}
-		<PagesEditor {device} {group} {groups} {colours} current={profile.id} opener={pagesButton} {change} {addPage} on:close={() => (editingPages = false)} />
+		<PagesEditor {device} {group} {groups} {colours} current={profile.id} opener={pagesButton} {addPage} on:close={() => (editingPages = false)} />
 	{/if}
 </div>

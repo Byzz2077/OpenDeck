@@ -1,6 +1,5 @@
 <script lang="ts">
 	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { ProfileChange } from "$lib/profileLists";
 	import type { ProfileGroup } from "$lib/profileNames";
 
 	import LinkBreak from "phosphor-svelte/lib/LinkBreak";
@@ -9,10 +8,11 @@
 	import ProfilePreview from "./ProfilePreview.svelte";
 
 	import { t } from "$lib/i18n";
-	import { createPageSorter } from "$lib/pageSorter";
+	import { openProfile } from "$lib/openProfiles";
+	import { createSorter } from "$lib/sorter";
 	import { groupColour, type GroupColours } from "$lib/profileColours";
+	import { changeProfiles, type ProfileChange } from "$lib/profileLists";
 	import { profilePreviews } from "$lib/profilePreviews";
-	import { profileManager } from "$lib/singletons";
 
 	import { createEventDispatcher } from "svelte";
 	import { flip } from "svelte/animate";
@@ -25,19 +25,20 @@
 	export let current: string;
 	/** Clicking inside of this does not count as clicking outside. */
 	export let opener: HTMLElement | undefined;
-	export let change: (change: ProfileChange) => Promise<string | undefined>;
 	export let addPage: () => Promise<void>;
 
 	const dispatch = createEventDispatcher<{ close: void }>();
 
 	let panel: HTMLElement;
 
+	const change = (change: ProfileChange) => changeProfiles(device.id, change);
+
 	$: previews = $profilePreviews[device.id] ?? {};
 	$: cell = Math.max(14, Math.min(24, 108 / device.columns));
 	$: smallCell = Math.max(8, Math.min(16, 68 / device.columns));
 	$: others = groups.filter((other) => other.pages[0].id != group.pages[0].id);
 
-	const { order, dragged, sortable } = createPageSorter((pages) => change({ type: "sort_pages", pages }));
+	const { order, dragged, sortable } = createSorter((pages) => change({ type: "sort_pages", pages }));
 	$: if (!$dragged) $order = group.pages.map(({ id }) => id);
 	$: titleOf = (id: string) => group.pages.find((page) => page.id == id)?.title ?? "";
 
@@ -46,7 +47,7 @@
 
 	async function deletePage(id: string) {
 		const index = group.pages.findIndex((page) => page.id == id);
-		if (id == current) await $profileManager?.setProfile((group.pages[index + 1] ?? group.pages[index - 1]).id);
+		if (id == current) await openProfile(device.id, (group.pages[index + 1] ?? group.pages[index - 1]).id);
 		await change({ type: "delete", pages: [id] });
 	}
 
@@ -76,7 +77,7 @@
 			<div
 				animate:flip={{ duration: 160 }}
 				class="group relative flex flex-col items-center gap-2 {$dragged == id ? 'z-10 opacity-60' : ''}"
-				data-page={id}
+				data-item={id}
 				role="group"
 				aria-label={$t("pages.n", { n: index + 1 })}
 			>
@@ -85,7 +86,7 @@
 					class:outline-solid={id == current}
 					class:outline-4={id == current}
 					data-drag
-					on:click={() => $profileManager?.setProfile(id)}
+					on:click={() => openProfile(device.id, id)}
 					title={$order.length > 1 ? $t("pages.sort") : undefined}
 					aria-label={$t("pages.n", { n: index + 1 }) + (titleOf(id) ? `, ${titleOf(id)}` : "")}
 					aria-pressed={id == current}

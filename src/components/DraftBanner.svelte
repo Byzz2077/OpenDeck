@@ -4,8 +4,9 @@
 	import Sparkle from "phosphor-svelte/lib/Sparkle";
 
 	import { t } from "$lib/i18n";
+	import { openProfile } from "$lib/openProfiles";
 	import { loadProfiles, otherProfile } from "$lib/profileLists";
-	import { profileManager } from "$lib/singletons";
+	import { hasPage } from "$lib/profileNames";
 	import { selectedDraft, view } from "$lib/view";
 
 	/** The draft that is open on the deck. */
@@ -14,9 +15,8 @@
 
 	async function done() {
 		const existing = await loadProfiles(draft.device);
-		const isThere = existing.some(({ pages }) => pages.some(({ id }) => id == target));
-		const id = isThere ? target : otherProfile(existing);
-		if (id) await $profileManager?.openProfile(id);
+		const id = hasPage(target, existing) ? target : otherProfile(existing);
+		if (id) await openProfile(draft.device, id);
 		$selectedDraft = draft.id;
 		$view = "assistant";
 	}

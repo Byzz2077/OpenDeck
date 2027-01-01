@@ -1,9 +1,9 @@
 /** A profile with its pages in the order of the user. Pages that only have a number have no title. */
-export type PagedProfile = { folder: string; name: string; pages: { id: string; title: string }[] };
+export type PagedProfile = { folder: string; name: string; pages: { id: string; title: string }[]; colour?: string | null };
 
 /** A page is shown with its number, which starts at 1. */
 export type ProfilePage = { id: string; title: string; number: number };
-export type ProfileGroup = { folder: string; name: string; pages: ProfilePage[] };
+export type ProfileGroup = { folder: string; name: string; pages: ProfilePage[]; colour?: string | null };
 export type ProfileSection = { folder: string; groups: ProfileGroup[] };
 
 /** Whether a profile is used internally, such as for drafts. */
@@ -23,6 +23,10 @@ function readable(id: string): string {
 		.replace(/_/g, " ")
 		.trim();
 	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+export function hasPage(id: string, profiles: PagedProfile[]): boolean {
+	return profiles.some(({ pages }) => pages.some((page) => page.id == id));
 }
 
 /** What a page is called outside of its profile. The first one stands for the whole profile. */
@@ -51,18 +55,12 @@ export function siblingNumber(target: string, current: string | undefined, profi
 	return pages?.some(({ id }) => id == current) ? pages.findIndex(({ id }) => id == target) + 1 : undefined;
 }
 
-/** Sorts profiles by name, and into their folders. */
+/** Sorts profiles into their folders, where they keep their order. */
 export function groupProfiles(profiles: PagedProfile[]): ProfileSection[] {
 	const sections = new Map<string, ProfileGroup[]>();
-	for (const { folder, name, pages } of profiles) {
-		const group = { folder, name, pages: pages.map((page, index) => ({ ...page, number: index + 1 })) };
+	for (const { folder, name, pages, colour } of profiles) {
+		const group = { folder, name, colour, pages: pages.map((page, index) => ({ ...page, number: index + 1 })) };
 		sections.set(folder, [...(sections.get(folder) ?? []), group]);
 	}
-	const isDefault = ({ pages }: ProfileGroup) => pages.some(({ id }) => id == "Default");
-	return [...sections]
-		.sort(([a], [b]) => a.localeCompare(b))
-		.map(([folder, groups]) => ({
-			folder,
-			groups: groups.sort((a, b) => Number(isDefault(b)) - Number(isDefault(a)) || a.name.localeCompare(b.name)),
-		}));
+	return [...sections].sort(([a], [b]) => a.localeCompare(b)).map(([folder, groups]) => ({ folder, groups }));
 }

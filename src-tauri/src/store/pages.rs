@@ -6,6 +6,24 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// How the profiles of a device are shown, as it is saved.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedProfiles {
+	/// Missing if the profiles were last used with a version that connected pages by their names.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub page_sets: Option<Vec<PageSet>>,
+	/// The first pages of the profiles in the order that they are shown in. Missing if nothing was changed yet, which sorts them by name.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub order: Option<Vec<String>>,
+	/// What profiles and pages are called, by their IDs. Pages that only have a number are empty.
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub names: BTreeMap<String, String>,
+	/// The colours that the user has chosen for profiles, by the IDs of their first pages.
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	pub colours: BTreeMap<String, String>,
+}
+
 /// Pages that belong together, as they are saved.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageSet {
@@ -24,12 +42,24 @@ pub struct Page {
 	pub title: String,
 }
 
+impl Page {
+	/// A page that only has a number.
+	pub fn new(id: &str) -> Self {
+		Self {
+			id: id.to_owned(),
+			title: String::new(),
+		}
+	}
+}
+
 /// A profile as the user sees it, with at least one page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PagedProfile {
 	pub folder: String,
 	pub name: String,
 	pub pages: Vec<Page>,
+	/// Missing if the user has not chosen one.
+	pub colour: Option<String>,
 }
 
 impl PagedProfile {
@@ -55,16 +85,22 @@ impl PagedProfile {
 	}
 }
 
-/// All profiles of a device.
+/// The place of an ID in an order, which is behind all others if it is not mentioned.
+fn position(order: &[String], id: &str) -> usize {
+	order.iter().position(|other| other == id).unwrap_or(usize::MAX)
+}
+
+/// All profiles of a device, in the order that they are shown in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profiles(pub Vec<PagedProfile>);
 
 impl Profiles {
 	/// Names that were not chosen by the user are taken from the IDs.
-	pub fn read(ids: &[String], sets: &[PageSet], names: &BTreeMap<String, String>) -> Self {
+	pub fn read(ids: &[String], saved: &SavedProfiles) -> Self {
+		let SavedProfiles { page_sets, order, names, colours } = saved;
 		let mut profiles: Vec<PagedProfile> = vec![];
 		let mut used: Vec<&String> = vec![];
-		for set in sets {
+		for set in page_sets.iter().flatten() {
 			let mut pages = vec![];
 			for id in &set.pages {
 				// Files can be deleted at any time.
@@ -81,6 +117,7 @@ impl Profiles {
 				profiles.push(PagedProfile {
 					folder,
 					name: set.name.clone(),
+					colour: colours.get(&first.id).cloned(),
 					pages,
 				});
 			}
@@ -93,14 +130,20 @@ impl Profiles {
 			profiles.push(PagedProfile {
 				folder,
 				name,
-				pages: vec![Page { id: id.clone(), title: String::new() }],
+				colour: colours.get(id).cloned(),
+				pages: vec![Page::new(id)],
 			});
 		}
+		// Files that were added by something else come last.
+		profiles.sort_by_cached_key(|profile| {
+			let place = position(order.as_deref().unwrap_or_default(), profile.first());
+			(place, !profile.contains("Default"), profile.name.to_lowercase())
+		});
 		Self(profiles)
 	}
 
 	/// The opposite of `read`.
-	pub fn write(&self) -> (Vec<PageSet>, BTreeMap<String, String>) {
+	pub fn write(&self) -> SavedProfiles {
 		let mut sets = vec![];
 		let mut names = BTreeMap::new();
 		for profile in &self.0 {
@@ -118,7 +161,12 @@ impl Profiles {
 				});
 			}
 		}
-		(sets, names)
+		SavedProfiles {
+			page_sets: Some(sets),
+			order: Some(self.0.iter().map(|profile| profile.first().to_owned()).collect()),
+			names,
+			colours: self.0.iter().filter_map(|profile| Some((profile.first().to_owned(), profile.colour.clone()?))).collect(),
+		}
 	}
 
 	pub fn containing(&self, id: &str) -> Option<&PagedProfile> {
@@ -168,15 +216,17 @@ impl Profiles {
 		if self.named(&folder, &name).is_some() {
 			anyhow::bail!("there already is a profile called {full_name}");
 		}
-		self.0.push(PagedProfile { folder, name, pages });
+		self.0.push(PagedProfile { folder, name, pages, colour: None });
 		Ok(())
 	}
 
-	/// Adds a profile whose name gets a number if it is taken.
-	pub fn add_copy(&mut self, full_name: &str, pages: Vec<Page>) -> Result<(), anyhow::Error> {
+	/// Adds the copy of a profile behind it. Its name gets a number if it is taken.
+	pub fn add_copy(&mut self, id: &str, full_name: &str, pages: Vec<Page>) -> Result<(), anyhow::Error> {
+		let index = self.index(id)?;
 		let (folder, name) = parse_name(full_name)?;
 		let name = self.free_name(&folder, &name);
-		self.0.push(PagedProfile { folder, name, pages });
+		let colour = self.0[index].colour.clone();
+		self.0.insert(index + 1, PagedProfile { folder, name, pages, colour });
 		Ok(())
 	}
 
@@ -199,20 +249,28 @@ impl Profiles {
 		Ok(())
 	}
 
-	/// Pages that are not mentioned stay behind the others.
-	pub fn sort(&mut self, order: &[String]) -> Result<(), anyhow::Error> {
+	pub fn set_colour(&mut self, id: &str, colour: &str) -> Result<(), anyhow::Error> {
+		let index = self.index(id)?;
+		self.0[index].colour = Some(colour.to_owned());
+		Ok(())
+	}
+
+	/// Sorts the pages of a profile. Those that are not mentioned stay behind the others.
+	pub fn sort_pages(&mut self, order: &[String]) -> Result<(), anyhow::Error> {
 		let Some(first) = order.first() else { return Ok(()) };
 		let index = self.index(first)?;
-		self.0[index].pages.sort_by_key(|page| order.iter().position(|id| *id == page.id).unwrap_or(usize::MAX));
+		self.0[index].pages.sort_by_key(|page| position(order, &page.id));
 		Ok(())
+	}
+
+	/// Sorts profiles by the IDs of their first pages. Those that are not mentioned stay behind the others, which only matters within a folder.
+	pub fn sort(&mut self, order: &[String]) {
+		self.0.sort_by_key(|profile| position(order, profile.first()));
 	}
 
 	pub fn add_page(&mut self, id: &str, new_id: &str) -> Result<(), anyhow::Error> {
 		let index = self.index(id)?;
-		self.0[index].pages.push(Page {
-			id: new_id.to_owned(),
-			title: String::new(),
-		});
+		self.0[index].pages.push(Page::new(new_id));
 		Ok(())
 	}
 
@@ -232,7 +290,7 @@ impl Profiles {
 		Ok(())
 	}
 
-	/// Makes a page a profile of its own.
+	/// Makes a page a profile of its own, behind the one that it was in.
 	pub fn disconnect(&mut self, id: &str) -> Result<(), anyhow::Error> {
 		let index = self.index(id)?;
 		let profile = &mut self.0[index];
@@ -262,7 +320,13 @@ impl Profiles {
 			rest.title.clear();
 		}
 		let name = self.free_name(&folder, &own);
-		self.0.push(PagedProfile { folder, name, pages: vec![page] });
+		let own = PagedProfile {
+			folder,
+			name,
+			pages: vec![page],
+			colour: None,
+		};
+		self.0.insert(index + 1, own);
 		Ok(())
 	}
 
@@ -286,50 +350,6 @@ impl Profiles {
 			})
 			.collect()
 	}
-}
-
-/// Keys without a look of their own that open other pages of the same profile, by the page that they are on.
-pub type PageKeys = Vec<(String, Vec<String>)>;
-
-/// Finds out what keys open after pages were sorted, added or removed. They either list the pages, or lead to the previous and the next one.
-pub fn updated_page_keys(keys: &PageKeys, before: &[String], after: &[String]) -> PageKeys {
-	let place = |order: &[String], id: &String| order.iter().position(|other| other == id);
-	// A row of keys has every page, or every page except for the one that it is on.
-	let is_row = |page: &String, targets: &[String]| targets.len() + usize::from(!targets.contains(page)) == before.len() && targets.is_sorted_by(|a, b| place(before, a) < place(before, b));
-	let is_clear = before.len() > 2 || keys.iter().any(|(page, targets)| targets.contains(page));
-	let are_rows = is_clear && keys.iter().all(|(page, targets)| is_row(page, targets));
-
-	let count = after.len() as i32;
-	let follow = |page: &String, target: &String| {
-		let (from, to, new) = (place(before, page)? as i32, place(before, target)? as i32, place(after, page)? as i32);
-		// The other one of two pages is both the previous and the next one, so it is not known which of them the key is for.
-		if count < 2 || (before.len() == 2 && after.len() != 2) {
-			return None;
-		}
-		let offset = (to - from).rem_euclid(before.len() as i32);
-		let offset = if offset == 1 {
-			1
-		} else if offset == before.len() as i32 - 1 {
-			-1
-		} else {
-			return None;
-		};
-		Some(after[(new + offset).rem_euclid(count) as usize].clone())
-	};
-	keys.iter()
-		.map(|(page, targets)| {
-			let targets = if are_rows {
-				let mut targets = targets.clone();
-				if targets.iter().all(|id| after.contains(id)) {
-					targets.sort_by_key(|id| place(after, id));
-				}
-				targets
-			} else {
-				targets.iter().map(|target| follow(page, target).unwrap_or_else(|| target.clone())).collect()
-			};
-			(page.clone(), targets)
-		})
-		.collect()
 }
 
 /// Splits a name such as "Work/Mail" into the folder and the name.
@@ -443,7 +463,11 @@ mod tests {
 	}
 
 	fn read(ids: &[&str], sets: &[PageSet]) -> Profiles {
-		Profiles::read(&ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(), sets, &BTreeMap::new())
+		let saved = SavedProfiles {
+			page_sets: Some(sets.to_vec()),
+			..Default::default()
+		};
+		Profiles::read(&ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(), &saved)
 	}
 
 	/// Lists profiles such as "GIFs: GIFs 1, GIFs 2=Cats".
@@ -457,12 +481,7 @@ mod tests {
 		list.sort();
 		// Nothing may be lost when it is saved.
 		let ids: Vec<_> = profiles.0.iter().flat_map(|profile| &profile.pages).map(|page| page.id.clone()).collect();
-		let (sets, names) = profiles.write();
-		let mut again: Vec<_> = Profiles::read(&ids, &sets, &names).0.iter().map(|profile| format!("{profile:?}")).collect();
-		let mut before: Vec<_> = profiles.0.iter().map(|profile| format!("{profile:?}")).collect();
-		again.sort();
-		before.sort();
-		assert_eq!(again, before);
+		assert_eq!(Profiles::read(&ids, &profiles.write()), *profiles);
 		list
 	}
 
@@ -562,37 +581,12 @@ mod tests {
 		};
 		let third = [("GIFs 1".to_owned(), "GIFs 3".to_owned())];
 		let second = [("GIFs 1".to_owned(), "GIFs 2".to_owned())];
-		assert_eq!(replaced(&|profiles| profiles.sort(&["GIFs 3".to_owned(), "GIFs 1".to_owned()]).unwrap()), third);
-		assert_eq!(replaced(&|profiles| profiles.sort(&["GIFs 1".to_owned(), "GIFs 3".to_owned()]).unwrap()), []);
+		assert_eq!(replaced(&|profiles| profiles.sort_pages(&["GIFs 3".to_owned(), "GIFs 1".to_owned()]).unwrap()), third);
+		assert_eq!(replaced(&|profiles| profiles.sort_pages(&["GIFs 1".to_owned(), "GIFs 3".to_owned()]).unwrap()), []);
 		assert_eq!(replaced(&|profiles| profiles.remove("GIFs 1")), second);
 		assert_eq!(replaced(&|profiles| profiles.disconnect("GIFs 1").unwrap()), second);
 		assert_eq!(replaced(&|profiles| profiles.rename("GIFs 1", "Other").unwrap()), []);
 		assert_eq!(replaced(&|profiles| profiles.connect("Default", "GIFs 1").unwrap()), []);
-	}
-
-	#[test]
-	fn keys_for_pages_follow_the_order() {
-		let order = |text: &str| text.chars().map(String::from).collect::<Vec<_>>();
-		let sorted = |keys: &[(&str, &str)], before: &str, after: &str| {
-			let keys = keys.iter().map(|(page, targets)| (page.to_string(), order(targets))).collect();
-			let keys = updated_page_keys(&keys, &order(before), &order(after));
-			keys.into_iter().map(|(page, targets)| format!("{page}{}", targets.concat())).collect::<Vec<_>>().join(" ")
-		};
-		// The previous and the next page.
-		assert_eq!(sorted(&[("a", "db"), ("b", "ac"), ("c", "bd"), ("d", "ca")], "abcd", "cabd"), "acb bad cda dbc");
-		assert_eq!(sorted(&[("a", "b"), ("b", "ac"), ("c", "b")], "abc", "cab"), "ab bac cb");
-		assert_eq!(sorted(&[("a", "b"), ("b", "a")], "ab", "ba"), "ab ba");
-		// A row with every page.
-		assert_eq!(sorted(&[("a", "abc"), ("b", "abc"), ("c", "abc")], "abc", "cab"), "acab bcab ccab");
-		assert_eq!(sorted(&[("a", "ab"), ("b", "ab")], "ab", "ba"), "aba bba");
-		assert_eq!(sorted(&[("a", "bc"), ("b", "ac"), ("c", "ab")], "abc", "cab"), "acb bca cab");
-		// Pages that are added or removed.
-		assert_eq!(sorted(&[("a", "db"), ("b", "ac"), ("c", "bd"), ("d", "ca")], "abcd", "abcde"), "aeb bac cbd dce");
-		assert_eq!(sorted(&[("a", "db"), ("b", "ac"), ("c", "bd"), ("d", "ca")], "abcd", "bcd"), "adb bdc cbd dcb");
-		assert_eq!(sorted(&[("a", "b"), ("b", "a")], "ab", "abc"), "ab ba");
-		assert_eq!(sorted(&[("a", "abc"), ("b", "abc"), ("c", "abc")], "abc", "ac"), "aabc babc cabc");
-		// One specific page.
-		assert_eq!(sorted(&[("a", "c"), ("b", "d")], "abcd", "dabc"), "ac bd");
 	}
 
 	#[test]
@@ -642,14 +636,37 @@ mod tests {
 		assert_eq!(new_id("Über: uns. v2", &ids), "ber uns v2");
 		assert_eq!(new_id("日本", &ids), "Profile");
 
-		let page = |id: &str| {
-			vec![Page {
-				id: id.to_owned(),
-				title: String::new(),
-			}]
-		};
+		let page = |id: &str| vec![Page::new(id)];
 		assert!(profiles.add("gifs", page("x")).is_err());
-		profiles.add_copy("GIFs", page("x")).unwrap();
+		profiles.add_copy("GIFs 1", "GIFs", page("x")).unwrap();
 		assert_eq!(profiles.containing("x").unwrap().name, "GIFs 2");
+	}
+
+	#[test]
+	fn profiles_are_sorted_by_name_until_they_are_sorted_by_the_user() {
+		let names = |profiles: &Profiles| profiles.0.iter().map(|profile| profile.name.clone()).collect::<Vec<_>>().join(", ");
+		let mut profiles = read(&["music", "GIFs", "GIFs 2", "Zoo", "Default"], &[set("GIFs", &["GIFs", "GIFs 2"])]);
+		assert_eq!(names(&profiles), "Default, GIFs, Music, Zoo");
+		profiles.sort(&["Zoo", "Default", "GIFs", "music"].map(str::to_owned));
+		profiles.sort_pages(&["GIFs 2", "GIFs"].map(str::to_owned)).unwrap();
+		profiles.rename("Zoo", "Animals").unwrap();
+		profiles.disconnect("GIFs").unwrap();
+		profiles.add_copy("Default", "Default copy", vec![Page::new("Copy")]).unwrap();
+		profiles.add("Audio", vec![Page::new("Audio")]).unwrap();
+		assert_eq!(names(&profiles), "Animals, Default, Default copy, GIFs, GIFs 2, Music, Audio");
+		list(&profiles);
+	}
+
+	#[test]
+	fn colours_belong_to_the_whole_profile() {
+		let mut profiles = gifs();
+		profiles.set_colour("GIFs 2", "green").unwrap();
+		let colour = |profiles: &Profiles, id: &str| profiles.containing(id).unwrap().colour.clone();
+		profiles.sort_pages(&["GIFs 3", "GIFs 1", "GIFs 2"].map(str::to_owned)).unwrap();
+		assert_eq!(profiles.write().colours, [("GIFs 3".to_owned(), "green".to_owned())].into());
+		profiles.remove("GIFs 3");
+		profiles.disconnect("GIFs 1").unwrap();
+		list(&profiles);
+		assert_eq!((colour(&profiles, "GIFs 2").as_deref(), colour(&profiles, "GIFs 1")), (Some("green"), None));
 	}
 }

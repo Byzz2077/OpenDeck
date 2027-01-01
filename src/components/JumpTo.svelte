@@ -5,12 +5,12 @@
 	import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
 
 	import { t } from "$lib/i18n";
+	import { openProfile } from "$lib/openProfiles";
 	import { profileLists } from "$lib/profileLists";
 	import { profileName } from "$lib/profileNames";
 	import { profilePreviews } from "$lib/profilePreviews";
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
 	import { getImage } from "$lib/rendererHelper";
-	import { profileManager } from "$lib/singletons";
 	import { view } from "$lib/view";
 
 	import { tick } from "svelte";
@@ -75,7 +75,7 @@
 		show = false;
 		$inspectedParentAction = null;
 		$view = "deck";
-		await $profileManager?.openProfile(result.profile);
+		await openProfile(device.id, result.profile);
 		if (result.context) $inspectedInstance = result.context;
 	}
 

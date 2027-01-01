@@ -57,10 +57,7 @@
 					<span class="absolute left-4 right-0 top-[calc(50%-2px)] h-1" style:background="linear-gradient(to right, var(--color-neutral-500), {colour.accent})"
 					></span>
 				</div>
-				<div
-					class="flex flex-row flex-wrap grow items-center min-w-0 {nested ? 'gap-x-4 gap-y-2 p-2 rounded-2xl' : 'gap-x-5 gap-y-3 p-2.5 rounded-3xl'}"
-					style:background={colour.stage}
-				>
+				<div class="flex flex-row grow items-center min-w-0 {nested ? 'gap-x-4 p-2 rounded-2xl' : 'gap-x-5 p-2.5 rounded-3xl'}" style:background={colour.stage}>
 					<img
 						src={linkImage(link)}
 						alt={describeLink(link)}
@@ -69,19 +66,21 @@
 						style:box-shadow="0 0 0 3px {colour.accent}"
 					/>
 					<span class="shrink-0 w-36 font-bold leading-tight text-neutral-200" class:text-lg={!nested}>{group.name}</span>
-					{#each group.pages as { id, number } (id)}
-						<button
-							class="rounded-2xl outline-offset-3"
-							class:outline-solid={current == id}
-							class:outline-4={current == id}
-							style:outline-color={colour.accent}
-							on:click={() => dispatch("focus", id)}
-							on:dblclick={() => dispatch("open", id)}
-							aria-label={group.pages.length > 1 ? `${group.name}, ${$t("pages.n", { n: number })}` : group.name}
-						>
-							<ProfilePreview {device} profile={previews[id]} cell={nested ? cell * 0.75 : cell} />
-						</button>
-					{/each}
+					<div class="flex flex-row flex-wrap min-w-0 {nested ? 'gap-x-4 gap-y-2' : 'gap-x-5 gap-y-3'}">
+						{#each group.pages as { id, number } (id)}
+							<button
+								class="rounded-2xl outline-offset-3"
+								class:outline-solid={current == id}
+								class:outline-4={current == id}
+								style:outline-color={colour.accent}
+								on:click={() => dispatch("focus", id)}
+								on:dblclick={() => dispatch("open", id)}
+								aria-label={group.pages.length > 1 ? `${group.name}, ${$t("pages.n", { n: number })}` : group.name}
+							>
+								<ProfilePreview {device} profile={previews[id]} cell={nested ? cell * 0.75 : cell} />
+							</button>
+						{/each}
+					</div>
 				</div>
 			</div>
 

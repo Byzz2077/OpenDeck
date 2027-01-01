@@ -279,7 +279,7 @@ const animation = (app: App, position: number, profile = "Default") => {
 };
 
 const invoke = (app: App, command: string, args: { [name: string]: unknown }) =>
-	app.script("window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])", command, args as never);
+	app.script("return window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])", command, args as never);
 
 test("Animated pictures are written once and stay with their key", { profiles, settings: { assistant: true } }, async (app) => {
 	const { deck } = app;

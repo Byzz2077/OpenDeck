@@ -31,7 +31,10 @@ type Tree = { [group: string]: Tree };
 
 /** Lists profiles with their names as IDs, except for those with several pages. */
 function list(ids: string[], sets: { [name: string]: string[] } = {}): PagedProfile[] {
-	const alone = ids.filter((id) => !Object.values(sets).flat().includes(id)).map((id) => [id, [id]] as const);
+	const alone = [...ids]
+		.sort()
+		.filter((id) => !Object.values(sets).flat().includes(id))
+		.map((id) => [id, [id]] as const);
 	return [...Object.entries(sets), ...alone].map(([full, pages]) => {
 		const [name, folder = ""] = full.split("/").reverse();
 		return { folder, name, pages: pages.map((id) => ({ id, title: "" })) };
@@ -48,7 +51,7 @@ function arrange(setup: Parameters<typeof make>[0], sets: Parameters<typeof list
 	return { tree: simplify(branches), unlinked: unlinked.map(({ name }) => name), branches };
 }
 
-Deno.test("Profiles that are opened from the first one are its branches, sorted by name", () => {
+Deno.test("Profiles that are opened from the first one are its branches, in the order of the profiles", () => {
 	const { tree, unlinked } = arrange({ Default: ["Music", null, "Audio"], Audio: [], Music: [] });
 	assert.deepEqual(Object.keys(tree), ["Audio", "Music"]);
 	assert.deepEqual(unlinked, []);
@@ -152,13 +155,13 @@ const profiles: PagedProfile[] = [
 	{ folder: "", name: "Audio", pages: [{ id: "Audio", title: "" }] },
 ];
 
-Deno.test("Profiles are sorted by name, and pages are numbered by their place", () => {
+Deno.test("Profiles keep their order within their folders, and pages are numbered by their place", () => {
 	const describe = groupProfiles(profiles).map(({ folder, groups }) => [
 		folder,
 		...groups.map(({ name, pages }) => `${name}: ${pages.map(({ id, number }) => `${number} ${id}`).join(", ")}`),
 	]);
 	assert.deepEqual(describe, [
-		["", "Start: 1 Default", "Audio: 1 Audio", "Steam: 1 Steam, 2 Steam 3, 3 Friends"],
+		["", "Steam: 1 Steam, 2 Steam 3, 3 Friends", "Start: 1 Default", "Audio: 1 Audio"],
 		["Work", "Mail: 1 Old name"],
 	]);
 	assert.equal(siblingNumber("Steam 3", "Friends", profiles), 2);

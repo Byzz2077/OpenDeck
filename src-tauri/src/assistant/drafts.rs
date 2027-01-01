@@ -458,6 +458,9 @@ pub async fn accept(id: u32, chosen: &[Change], automatic: bool) -> Result<()> {
 		if !slots.is_empty() {
 			let backup = profile.backup_id();
 			locks.profile_stores.delete_profile(&device.id, &backup);
+			for created in [&backup, &profile.target] {
+				locks.profile_stores.get_profile_store_mut(&device, created).await?;
+			}
 			for slot in &slots {
 				let target = slot.context(&device.id, &profile.target);
 				copy_slot(&target, &slot.context(&device.id, &backup), &mut locks).await?;

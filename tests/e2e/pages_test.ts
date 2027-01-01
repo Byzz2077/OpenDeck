@@ -13,7 +13,7 @@ const action = (app: App, profile: string, position: number) => key(app, profile
 const target = (app: App, profile: string, position: number) => key(app, profile, position).settings.profile;
 
 const PANEL = "section[aria-label=Pages]";
-const LIST = "li[data-profile]";
+const LIST = "li[data-item]";
 
 async function openPanel(app: App) {
 	if (!(await app.script("return !!document.querySelector(arguments[0])", PANEL))) await app.click("Sort, name and connect pages");
@@ -38,11 +38,14 @@ async function follow(app: App, position: number, id: string) {
 }
 
 const moveWithArrow = (app: App, label: string, key: string) =>
-	app.script(
-		`[...document.querySelectorAll("[data-drag]")].find((button) => button.getAttribute("aria-label") == arguments[0])
-			.dispatchEvent(new KeyboardEvent("keydown", { key: arguments[1], bubbles: true }));`,
-		label,
-		key,
+	until(`${label} is shown`, () =>
+		app.script(
+			`const button = [...document.querySelectorAll("[data-drag]")].find((button) => button.getAttribute("aria-label") == arguments[0]);
+			button?.dispatchEvent(new KeyboardEvent("keydown", { key: arguments[1], bubbles: true }));
+			return !!button;`,
+			label,
+			key,
+		),
 	);
 
 test(
@@ -126,7 +129,7 @@ test("Keys still open the right page after profiles were renamed and pages were 
 
 	// Pages can be dragged by anything that is on them, which includes pictures.
 	await openPanel(app);
-	const grab = `${PANEL} [data-page='GIFs 3'] img`;
+	const grab = `${PANEL} [data-item='GIFs 3'] img`;
 	await until("there is a picture", () => app.script("return !!document.querySelector(arguments[0])", grab));
 	assert.equal(await app.script("return document.querySelector(arguments[0]).draggable", grab), false);
 	await app.script(
@@ -139,7 +142,7 @@ test("Keys still open the right page after profiles were renamed and pages were 
 		window.dispatchEvent(new PointerEvent("pointermove", middle(to)));
 		window.dispatchEvent(new PointerEvent("pointerup", middle(to)));`,
 		grab,
-		`${PANEL} [data-page='GIFs 1']`,
+		`${PANEL} [data-item='GIFs 1']`,
 	);
 	await until("the order is saved", () => pages(app)?.[0] == "GIFs 3");
 	assert.deepEqual(pages(app), ["GIFs 3", "GIFs 1", "GIFs 2", "GIFs 4"]);
@@ -148,16 +151,8 @@ test("Keys still open the right page after profiles were renamed and pages were 
 	// What opened the profile still opens its first page, and what opened a certain page still opens that one.
 	assert.deepEqual([target(app, "Default", 0), target(app, "Default", 1), key(app, "Default", 2).children[0].settings.profile], ["GIFs 3", "GIFs 3", "GIFs 3"]);
 	assert.deepEqual(app.read("applications.json"), { game: { [DEVICE]: "GIFs 3" }, other: { [DEVICE]: "GIFs 3" } });
-	// The touch points follow the new order, in both directions.
-	assert.deepEqual(
-		pages(app).map((id: string) => [target(app, id, 8), target(app, id, 9)]),
-		[
-			["GIFs 4", "GIFs 1"],
-			["GIFs 3", "GIFs 2"],
-			["GIFs 1", "GIFs 4"],
-			["GIFs 2", "GIFs 3"],
-		],
-	);
+	// The touch points are not for certain pages any more, so that they follow every order.
+	for (const id of ids) assert.deepEqual([action(app, id, 8), action(app, id, 9)], [`${STARTER_PACK}.previouspage`, `${STARTER_PACK}.nextpage`]);
 
 	// The title is the name, which can have any characters. The open profile can be renamed as well.
 	await app.script(
@@ -184,7 +179,8 @@ test("Keys still open the right page after profiles were renamed and pages were 
 	await until("the page is deleted", () => !files(app).includes("GIFs 3.json"));
 	assert.equal(selected(app), "GIFs 1");
 	assert.equal(target(app, "Default", 0), "GIFs 1");
-	assert.deepEqual([target(app, "GIFs 4", 9), target(app, "GIFs 1", 8)], ["GIFs 1", "GIFs 4"]);
+	await follow(app, 8, "GIFs 4");
+	await follow(app, 9, "GIFs 1");
 	assert.deepEqual(app.read("applications.json"), { game: { [DEVICE]: "GIFs 1" }, other: { [DEVICE]: "GIFs 1" } });
 });
 
@@ -268,4 +264,61 @@ test("Titles of pages do not have numbers that would be wrong later", gifs, asyn
 	await until("it is the first page", () => pages(app)?.[0] == "GIFs 2");
 	await app.click("Page 1, Cats");
 	await until("it is open", () => selected(app) == "GIFs 2");
+});
+
+test(
+	"Touch points that are for a certain page stay like that",
+	{
+		...gifs,
+		profiles: {
+			...gifs.profiles,
+			"GIFs 1": { ...echo, 8: open(8, "GIFs 4", "Cats"), 9: open(9, "GIFs 3") },
+			"GIFs 2": { ...echo, 8: { ...open(8, "GIFs 1"), settings: { profile: "GIFs 1", hold: "Default" } }, 9: open(9, "GIFs 3") },
+		},
+	},
+	async (app) => {
+		await show(app, "GIFs", "GIFs 1");
+		await moveWithArrow(app, "Page 4", "ArrowLeft");
+		await until("the order is saved", () => pages(app)?.[2] == "GIFs 4");
+		assert.deepEqual([target(app, "GIFs 1", 8), target(app, "GIFs 1", 9), target(app, "GIFs 2", 8)], ["GIFs 4", "GIFs 3", "GIFs 1"]);
+		assert.equal(action(app, "GIFs 2", 9), `${STARTER_PACK}.nextpage`);
+	},
+);
+
+test("Profiles can be sorted, and keep their order", { profiles: { Default: echo, Audio: echo, Music: echo, "Work/Mail": echo } }, async (app) => {
+	const names = (selector: string) => app.script("return [...document.querySelectorAll(arguments[0])].map((item) => item.innerText.trim())", selector);
+	const BAR = "nav [data-item]";
+	// They are sorted by name at first.
+	await until("the profiles are shown", async () => (await names(BAR)).join() == "Default,Audio,Music,Mail");
+	await app.script(`document.querySelector("nav [data-item=Music]").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));`);
+	await until("the order is saved", () => config(app).order?.join() == "Default,Music,Audio,Work/Mail");
+
+	await app.click("Edit...");
+	await app.click("Duplicate: Music");
+	await until("the copy is behind the original", async () => (await names(BAR)).join() == "Default,Music,Music Copy,Audio,Mail");
+	await app.stop();
+	await app.start();
+	await until("the order is the same after a restart", async () => (await names(BAR)).join() == "Default,Music,Music Copy,Audio,Mail");
+});
+
+test("The colour of a profile stays with it", gifs, async (app) => {
+	await show(app, "GIFs", "GIFs 1");
+	await app.click("Choose profile colour");
+	await app.click("Colour 5");
+	await until("the colour is saved", () => config(app).colours?.["GIFs 1"]);
+	await moveWithArrow(app, "Page 2", "ArrowLeft");
+	await until("it belongs to the new first page", () => config(app).colours["GIFs 2"]);
+	assert.deepEqual(config(app).colours, { "GIFs 2": "green" });
+});
+
+test("A profile that is opened while the window is still loading stays open", gifs, async (app) => {
+	for (let i = 0; i < 5; i++) {
+		const id = selected(app) == "Default" ? "GIFs 1" : "Default";
+		await show(app, id == "Default" ? id : "GIFs", id, "nav button");
+		await until("it is marked", () =>
+			app.script("return document.querySelector('nav button[aria-current=true]')?.innerText.trim() == arguments[0]", id == "Default" ? id : "GIFs"),
+		);
+		await app.stop();
+		await app.start();
+	}
 });
