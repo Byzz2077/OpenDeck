@@ -122,7 +122,7 @@
 				{/if}
 				{#each Object.entries(devices) as [id, device] (id)}
 					{#if device && selectedProfiles[id]}
-						<DeviceView bind:device bind:profile={selectedProfiles[id]} bind:selectedDevice bind:this={deviceViews[id]} />
+						<DeviceView {device} bind:profile={selectedProfiles[id]} {selectedDevice} bind:this={deviceViews[id]} />
 					{/if}
 				{/each}
 				{#if Object.keys(devices).length == 0}
@@ -136,7 +136,7 @@
 		{#key selectedDevice}
 			{#if hasDevice}
 				<div class:hidden={$view != "deck"}>
-					<ProfileManager bind:device={devices[selectedDevice]} bind:profile={selectedProfiles[selectedDevice]} bind:sections bind:this={$profileManager} />
+					<ProfileManager device={devices[selectedDevice]} bind:profile={selectedProfiles[selectedDevice]} bind:sections bind:this={$profileManager} />
 				</div>
 			{/if}
 		{/key}

@@ -32,10 +32,8 @@ function translate(locale: string, key: string, vars: { [x: string]: any }) {
 	if (!text) throw new Error(`no translation found for ${locale}.${key} or ${FALLBACK_LOCALE}.${key}`);
 
 	// Replace any passed in variables in the translation string.
-	Object.keys(vars).map((k) => {
-		const regex = new RegExp(`{{${k}}}`, "g");
-		text = text.replace(regex, vars[k]);
-	});
+	// A function is used, as some characters have a special meaning in replacements.
+	for (const [name, value] of Object.entries(vars)) text = text.replaceAll(`{{${name}}}`, () => String(value));
 
 	return text;
 }

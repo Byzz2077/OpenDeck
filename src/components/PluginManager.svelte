@@ -1,13 +1,18 @@
 <script lang="ts">
+	import { type Plugin, shortId } from "$lib/Plugin";
+
 	import FileArrowUp from "phosphor-svelte/lib/FileArrowUp";
 	import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
 	import ListedPlugin from "./ListedPlugin.svelte";
 	import PluginDetails from "./PluginDetails.svelte";
 	import Popup from "./Popup.svelte";
 
+	import { confirm, showError, showMessage } from "$lib/dialogs";
+	import { fetchLatestRelease, fetchReleases } from "$lib/github";
 	import { t } from "$lib/i18n";
 	import { installedReleases, installedTag, rememberRelease } from "$lib/installedReleases";
-	import { detailsFromManifest, type GitHubPlugin, newerVersion } from "$lib/pluginUpdates";
+	import { archive, type ArchivePlugin, catalogue } from "$lib/pluginLists";
+	import { type Asset, chooseRelease, detailsFromManifest, differentVersion, type GitHubPlugin, installableAssets, newerVersion } from "$lib/pluginUpdates";
 	import { getWebserverUrl } from "$lib/ports";
 	import { localisations } from "$lib/settings";
 	import { actionList, deviceSelector, PRODUCT_NAME } from "$lib/singletons";
@@ -15,206 +20,120 @@
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { onOpenUrl } from "@tauri-apps/plugin-deep-link";
-	import { ask, message, open } from "@tauri-apps/plugin-dialog";
-
-	// @ts-expect-error
-	const fetch = window.fetchNative ?? window.fetch;
+	import { open } from "@tauri-apps/plugin-dialog";
+	import { onMount } from "svelte";
 
 	$: visible = $view == "discover";
-	setInterval(async () => {
-		if (visible) installed = await invoke("list_plugins");
-	}, 1e3);
+	$: plugins = $catalogue.value;
+	catalogue.load();
 
-	async function installPlugin(name: string, url: string | null, file: string | null, fallback_id: string | null): Promise<boolean> {
-		if (
-			!file &&
-			!(await ask($t("plugin_manager.install.prompt"), {
-				title: $t("plugin_manager.install.title", { name }),
-				okLabel: $t("dialog.yes"),
-				cancelLabel: $t("dialog.no"),
-			}))
-		)
-			return false;
+	let installed: Plugin[] = [];
+	async function reloadInstalled() {
+		const current: Plugin[] = await invoke("list_plugins");
+		if (JSON.stringify(current) != JSON.stringify(installed)) installed = current;
+	}
+	onMount(() => {
+		reloadInstalled();
+		// Plugins connect and disconnect on their own.
+		const interval = setInterval(() => visible && reloadInstalled(), 1000);
+		return () => clearInterval(interval);
+	});
+
+	type Source = { url: string; fallbackId: string } | { file: string };
+	async function installPlugin(name: string, source: Source): Promise<boolean> {
+		const fromFile = "file" in source;
+		if (!fromFile && !(await confirm($t("plugin_manager.install.title", { name }), $t("plugin_manager.install.prompt")))) return false;
 		try {
-			await invoke("install_plugin", { url, file, fallback_id });
-			message($t("plugin_manager.install.success", { name }), {
-				title: $t("plugin_manager.install.success.title", { name }),
-				buttons: { ok: $t("dialog.ok") },
+			await invoke("install_plugin", {
+				url: fromFile ? null : source.url,
+				file: fromFile ? source.file : null,
+				fallback_id: fromFile ? null : source.fallbackId,
 			});
+			showMessage($t("plugin_manager.install.success.title", { name }), $t("plugin_manager.install.success", { name }));
 			$actionList?.reload();
-			installed = await invoke("list_plugins");
+			await reloadInstalled();
 			return true;
-		} catch (error: any) {
-			message(error, { title: $t("plugin_manager.install.error", { name }), buttons: { ok: $t("dialog.ok") } });
+		} catch (error) {
+			showError($t("plugin_manager.install.error", { name }), error);
 			return false;
 		}
 	}
 
-	let choices: any[] | undefined;
-	let choice: number;
-	let finishChoice = (_: unknown) => {};
-	let cancelChoice = () => {};
-	async function chooseAsset(assets: any[]): Promise<any> {
-		choices = assets;
-		try {
-			await new Promise((resolve, reject) => {
-				finishChoice = resolve;
-				cancelChoice = reject;
-			});
-		} catch (e) {
-			throw e;
-		} finally {
-			choices = undefined;
-			finishChoice = (_: unknown) => {};
-			cancelChoice = () => {};
-		}
-		return assets[choice];
+	let choice: { assets: Asset[]; choose: (asset: Asset | undefined) => void } | undefined;
+	/** Lets the user choose one of several files. */
+	async function chooseAsset(assets: Asset[]): Promise<Asset | undefined> {
+		const chosen = await new Promise<Asset | undefined>((choose) => (choice = { assets, choose }));
+		choice = undefined;
+		return chosen;
 	}
 
 	async function installPluginGitHub(id: string, plugin: GitHubPlugin) {
 		if (plugin.download_url) {
-			await installPlugin(plugin.name, plugin.download_url, null, id);
+			await installPlugin(plugin.name, { url: plugin.download_url, fallbackId: id });
 			return;
 		}
 
-		let endpoint = new URL(plugin.repository);
-		endpoint.hostname = "api." + endpoint.hostname;
-		endpoint.pathname = "/repos" + endpoint.pathname + "/releases";
-
-		let res;
+		let release;
+		let assets: Asset[];
 		try {
-			res = await (await fetch(endpoint)).json();
-		} catch (error: any) {
-			message(error, { title: $t("plugin_manager.install.error", { name: plugin.name }), buttons: { ok: $t("dialog.ok") } });
+			release = chooseRelease(await fetchReleases(plugin.repository));
+			assets = release ? installableAssets(release) : [];
+			if (!release || !assets.length) throw new Error($t("plugin_manager.install.no_release"));
+		} catch (error) {
+			showError($t("plugin_manager.install.error", { name: plugin.name }), error);
 			return;
 		}
 
-		let release = res[0];
-		if (release.prerelease && res.find((r: any) => !r.prerelease)) release = res.find((r: any) => !r.prerelease);
-
-		let assets = [];
-		for (const asset of release.assets) {
-			if (asset.name.toLowerCase().endsWith(".streamdeckplugin") || asset.name.toLowerCase().endsWith(".zip")) {
-				assets.push(asset);
-			}
-		}
-		let selected;
-		if (assets.length == 1) selected = assets[0];
-		else {
-			try {
-				selected = await chooseAsset(assets);
-			} catch {
-				return;
-			}
-		}
-
-		if (!(await installPlugin(plugin.name, selected.browser_download_url, null, id))) return;
-		const current = installed.find((v) => shortId(v.id) == id);
+		const asset = assets.length == 1 ? assets[0] : await chooseAsset(assets);
+		if (!asset || !(await installPlugin(plugin.name, { url: asset.browser_download_url, fallbackId: id }))) return;
+		const current = installed.find((plugin) => shortId(plugin.id) == id);
 		if (!current) return;
 		rememberRelease(current.id, release.tag_name, current.version);
 		availableUpdates = { ...availableUpdates, [current.id]: false };
 	}
 
-	async function installPluginElgato(plugin: any) {
-		await installPlugin(plugin.name, `https://plugins.amankhanna.me/rezipped/${plugin.id}.zip`, null, plugin.id);
-	}
-
 	async function installPluginFile() {
-		const path = await open({ multiple: false, directory: false });
-		if (!path) return;
-		await installPlugin(path.split(/[\/\\]/).at(-1) ?? path, null, path, null);
+		const file = await open({ multiple: false, directory: false });
+		if (file) await installPlugin(file.split(/[\/\\]/).at(-1) ?? file, { file });
 	}
 
-	async function removePlugin(plugin: any) {
-		if (
-			!(await ask($t("plugin_manager.remove.prompt", { name: plugin.name }), {
-				title: $t("plugin_manager.remove.title", { name: plugin.name }),
-				okLabel: $t("dialog.yes"),
-				cancelLabel: $t("dialog.no"),
-			}))
-		)
-			return;
+	async function removePlugin({ id, name }: Plugin) {
+		if (!(await confirm($t("plugin_manager.remove.title", { name }), $t("plugin_manager.remove.prompt", { name })))) return;
 		try {
-			await invoke("remove_plugin", { id: plugin.id });
-			message($t("plugin_manager.remove.success", { name: plugin.name }), {
-				title: $t("plugin_manager.remove.success.title", { name: plugin.name }),
-				buttons: { ok: $t("dialog.ok") },
-			});
+			await invoke("remove_plugin", { id });
+			showMessage($t("plugin_manager.remove.success.title", { name }), $t("plugin_manager.remove.success", { name }));
 			$actionList?.reload();
 			$deviceSelector?.reloadProfiles();
-			installed = await invoke("list_plugins");
-		} catch (error: any) {
-			message(error, { title: $t("plugin_manager.remove.error", { name: plugin.name }), buttons: { ok: $t("dialog.ok") } });
+			await reloadInstalled();
+		} catch (error) {
+			showError($t("plugin_manager.remove.error", { name }), error);
 		}
 	}
 
-	async function isUpdateAvailable(plugin: any): Promise<string | false> {
-		const id = plugin.id.endsWith(".sdPlugin") ? plugin.id.slice(0, -9) : plugin.id;
-		const details = plugins[id] ?? detailsFromManifest(plugin);
+	async function findUpdate(plugin: Plugin): Promise<string | false> {
+		const listed = plugins?.[shortId(plugin.id)];
+		const details = listed ?? detailsFromManifest(plugin);
 		if (!details || details.download_url) return false;
-
 		try {
-			const endpoint = new URL(details.repository);
-			endpoint.hostname = "api." + endpoint.hostname;
-			endpoint.pathname = "/repos" + endpoint.pathname + "/releases/latest";
-
-			const res = await fetch(endpoint);
-			if (!res.ok) return false;
-			const release = await res.json();
-
-			const normalizeVersion = (v: string) => v.replace(/^v/, "").replace(/^(\d+\.\d+\.\d+)\.\d+$/, "$1");
+			const release = await fetchLatestRelease(details.repository);
 			if (installedTag($installedReleases, plugin) == release.tag_name) return false;
-			if (!plugins[id]) return newerVersion(release, plugin);
-			if (normalizeVersion(release.tag_name) != normalizeVersion(plugin.version)) {
-				return release.tag_name.replace(/^v/, "");
-			} else {
-				return false;
-			}
+			return listed ? differentVersion(release, plugin) : newerVersion(release, plugin);
 		} catch (error) {
 			console.warn("Failed to check for plugin update:", error);
 			return false;
 		}
 	}
 
-	let installed: any[] = [];
-	(async () => (installed = await invoke("list_plugins")))();
-
-	let plugins: { [id: string]: GitHubPlugin };
-	(async () => (plugins = await (await fetch("https://openactionapi.github.io/plugins/catalogue.json")).json()))();
-
-	type ArchivePlugin = { id: string; name: string; author: string };
-	let archivePlugins: ArchivePlugin[] | null = null;
-	let archiveRequested = false;
-	async function loadArchive() {
-		if (archiveRequested) return;
-		archiveRequested = true;
-		try {
-			archivePlugins = await (await fetch("https://plugins.amankhanna.me/catalogue.json")).json();
-		} catch (error) {
-			console.error("Failed to load plugin archive:", error);
-			archiveRequested = false;
-		}
-	}
-
 	let availableUpdates: { [id: string]: string | false } = {};
-	let checkedPlugins = new Set<string>();
-	$: if (visible && plugins) {
-		for (const plugin of installed) {
-			if (!checkedPlugins.has(plugin.id)) {
-				checkedPlugins.add(plugin.id);
-				isUpdateAvailable(plugin).then((version) => (availableUpdates = { ...availableUpdates, [plugin.id]: version }));
-			}
-		}
-	}
-
-	let pluginVersions: { [id: string]: string } = {};
-	$: for (const plugin of installed) {
-		if (pluginVersions[plugin.id] != plugin.version) {
-			checkedPlugins.delete(plugin.id);
-			delete availableUpdates[plugin.id];
-			availableUpdates = availableUpdates;
-			pluginVersions[plugin.id] = plugin.version;
-		}
+	/** The versions that updates were searched for. */
+	const checkedVersions: { [id: string]: string } = {};
+	$: if (visible && plugins) installed.forEach(checkForUpdate);
+	async function checkForUpdate(plugin: Plugin) {
+		if (checkedVersions[plugin.id] == plugin.version) return;
+		checkedVersions[plugin.id] = plugin.version;
+		availableUpdates = { ...availableUpdates, [plugin.id]: false };
+		const version = await findUpdate(plugin);
+		if (checkedVersions[plugin.id] == plugin.version) availableUpdates = { ...availableUpdates, [plugin.id]: version };
 	}
 
 	let query: string = "";
@@ -223,11 +142,10 @@
 		$discoverQuery = "";
 	}
 
-	onOpenUrl((urls: string[]) => {
-		if (!urls[0].includes("installPlugin/")) return;
-		let id = urls[0].split("installPlugin/")[1];
-		if (!plugins[id]) return;
-		installPluginGitHub(id, plugins[id]);
+	onOpenUrl(async ([url]) => {
+		const id = url?.split("installPlugin/")[1];
+		const plugin = id && (await catalogue.load())?.[id];
+		if (plugin) installPluginGitHub(id, plugin);
 	});
 
 	const TACTO_ID = "us.rivul.tacto";
@@ -245,14 +163,12 @@
 		icon: string;
 		details?: GitHubPlugin;
 		archive?: ArchivePlugin;
-		installed?: any;
+		installed?: Plugin;
 		version?: string;
 	};
 
-	const shortId = (id: string) => (id.endsWith(".sdPlugin") ? id.slice(0, -9) : id);
-
 	$: installedEntries = installed
-		.map((plugin): Entry => {
+		.map((plugin) => {
 			const id = shortId(plugin.id);
 			const details = plugins?.[id] ?? detailsFromManifest(plugin);
 			return {
@@ -277,15 +193,15 @@
 		installed: installedById[id]?.installed,
 	}));
 	// Plugins that are also in the open-source list are only shown there, as that version is newer.
-	$: archiveEntries = (archivePlugins ?? [])
+	$: archiveEntries = ($archive.value ?? [])
 		.filter(({ id }) => !plugins?.[shortId(id)])
-		.map((archive): Entry => ({
-			id: shortId(archive.id),
-			name: archive.name,
-			author: archive.author,
-			icon: `https://plugins.amankhanna.me/icons/${archive.id}.png`,
-			archive,
-			installed: installedById[shortId(archive.id)]?.installed,
+		.map((plugin): Entry => ({
+			id: shortId(plugin.id),
+			name: plugin.name,
+			author: plugin.author,
+			icon: `https://plugins.amankhanna.me/icons/${plugin.id}.png`,
+			archive: plugin,
+			installed: installedById[shortId(plugin.id)]?.installed,
 		}));
 
 	type Filter = "all" | "installed" | "open_source" | "archive";
@@ -299,7 +215,7 @@
 
 	$: searching = query.trim() != "";
 	// The archive is large, so it is only loaded once it is needed.
-	$: if (visible && (filter == "archive" || query.trim().length > 1)) loadArchive();
+	$: if (visible && (filter == "archive" || query.trim().length > 1)) archive.load();
 
 	function matching(entries: Entry[], query: string): Entry[] {
 		const terms = query.toLowerCase().trim().split(/\s+/);
@@ -307,18 +223,19 @@
 	}
 
 	$: sections = [
-		{ id: "installed", title: $t("plugin_manager.installed"), entries: matching(installedEntries, query), loading: false },
-		{ id: "open_source", title: $t("plugin_manager.open_source"), entries: matching(openSourceEntries, query), loading: !plugins },
-		{ id: "archive", title: $t("plugin_manager.elgato"), entries: matching(archiveEntries, query), loading: archiveRequested && !archivePlugins },
-	].filter(({ id, entries, loading }) => (filter == "all" ? id != "archive" || searching : id == filter) && (entries.length || loading));
+		{ id: "installed", title: $t("plugin_manager.installed"), entries: matching(installedEntries, query), status: "loaded" },
+		{ id: "open_source", title: $t("plugin_manager.open_source"), entries: matching(openSourceEntries, query), status: $catalogue.status },
+		{ id: "archive", title: $t("plugin_manager.elgato"), entries: matching(archiveEntries, query), status: $archive.status },
+	].filter(({ id, entries, status }) => (filter == "all" ? id != "archive" || searching : id == filter) && (entries.length || status != "loaded"));
 
 	let openId: string | null = null;
 	let openArchive = false;
+	let openEntry: Entry | null;
 	$: openEntry = openId ? ((openArchive ? archiveEntries : [...openSourceEntries, ...installedEntries]).find(({ id }) => id == openId) ?? null) : null;
 
 	function install({ id, details, archive }: Entry) {
 		if (details) installPluginGitHub(id, details);
-		else if (archive) installPluginElgato(archive);
+		else if (archive) installPlugin(archive.name, { url: `https://plugins.amankhanna.me/rezipped/${archive.id}.zip`, fallbackId: archive.id });
 	}
 </script>
 
@@ -361,10 +278,15 @@
 	</div>
 
 	<div class="grow min-h-0 px-6 pb-6 overflow-auto">
-		{#each sections as { id: section, title, entries, loading } (section)}
+		{#each sections as { id: section, title, entries, status } (section)}
 			<h2 class="pt-3 pb-3 font-semibold text-xl text-neutral-200">{title}</h2>
-			{#if loading}
+			{#if status == "loading"}
 				<p class="text-neutral-300">{$t(section == "archive" ? "plugin_manager.loading.elgato" : "plugin_manager.loading.open_source")}</p>
+			{:else if status == "failed"}
+				<div class="flex flex-row items-center gap-4 pb-3 text-neutral-300">
+					{$t("plugin_manager.loading.failed")}
+					<button class="popup-button" on:click={() => (section == "archive" ? archive : catalogue).load()}>{$t("plugin_manager.loading.retry")}</button>
+				</div>
 			{/if}
 			<div class="grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-3 pb-4">
 				{#each entries as entry (entry.id)}
@@ -374,7 +296,7 @@
 						detail={section == "installed" ? $t("plugin_details.version", { version: entry.version }) : entry.author}
 						description={section == "installed" ? undefined : entry.details?.description}
 						installed={section != "installed" && entry.installed != undefined}
-						disconnected={section == "installed" && !entry.installed.registered}
+						disconnected={section == "installed" && !entry.installed?.registered}
 						update={entry.installed ? availableUpdates[entry.installed.id] : undefined}
 						on:click={() => {
 							openArchive = section == "archive";
@@ -402,21 +324,18 @@
 			version={installedById[entry.id]?.version}
 			update={entry.installed ? availableUpdates[entry.installed.id] : undefined}
 			install={entry.details || entry.archive ? () => install(entry) : undefined}
-			remove={() => removePlugin(entry.installed)}
+			remove={() => entry.installed && removePlugin(entry.installed)}
 			close={() => (openId = null)}
 		/>
 	{/key}
 {/if}
 
-<Popup show={choices != undefined} title={$t("plugin_manager.choose_asset")} width="28rem" on:close={() => cancelChoice()}>
+<Popup show={choice != undefined} title={$t("plugin_manager.choose_asset")} width="28rem" on:close={() => choice?.choose(undefined)}>
 	<div class="flex flex-col gap-2">
-		{#each choices ?? [] as asset, i}
+		{#each choice?.assets ?? [] as asset}
 			<button
 				class="px-4 py-3 text-left font-medium bg-neutral-700 hover:bg-neutral-600 transition-colors rounded-2xl wrap-anywhere"
-				on:click={() => {
-					choice = i;
-					finishChoice(undefined);
-				}}
+				on:click={() => choice?.choose(asset)}
 			>
 				{asset.name}
 			</button>

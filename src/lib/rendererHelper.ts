@@ -153,28 +153,29 @@ export function clearCanvas(canvas: HTMLCanvasElement) {
 	canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
 }
 
+type RenderOptions = {
+	/** The slot of the device that shows the image as well. */
+	slot?: Context | null;
+	showOk?: boolean;
+	showAlert?: boolean;
+	pressed?: boolean;
+	rotation?: number;
+};
+
+/** Draws what a key looks like. `fallback` is used if the state has no image. */
 export async function renderImage(
-	canvas: HTMLCanvasElement | null,
-	slotContext: Context | null,
+	canvas: HTMLCanvasElement,
 	state: ActionState,
 	fallback: string | undefined,
-	showOk: boolean,
-	showAlert: boolean,
-	processImage: boolean,
-	active: boolean,
-	pressed: boolean,
-	rotation: number = 0,
+	{ slot = null, showOk = false, showAlert = false, pressed = false, rotation = 0 }: RenderOptions = {},
 ) {
-	canvas ??= createCanvas(144, 144);
 	const { width, height } = canvas;
 	const context = canvas.getContext("2d");
 	if (!context) return;
 
-	const imageSource = state.image_override ?? state.image;
-	const source = processImage ? getImage(imageSource, fallback) : imageSource;
 	let picture: HTMLImageElement | undefined;
 	try {
-		picture = await loadImage(source);
+		picture = await loadImage(getImage(state.image_override ?? state.image, fallback));
 	} catch (error: any) {
 		if (!(error instanceof Event)) console.error(error);
 		showAlert = true;
@@ -219,7 +220,7 @@ export async function renderImage(
 	context.drawImage(isPlaying ? overlay : key, width * margin, height * margin, width * (1 - margin * 2), height * (1 - margin * 2));
 
 	// Timers must not be used here, as they are slowed down while the window is hidden.
-	if (active && slotContext) {
+	if (slot) {
 		// Animations are played by the backend for the same reason. It shows the image until then.
 		const animation = animated
 			? {
@@ -234,7 +235,8 @@ export async function renderImage(
 				}
 			: null;
 		const image = isPlaying ? key : canvas;
-		invoke("update_image", { context: slotContext, image: image.toDataURL("image/jpeg"), animation, temporary: pressed || showOk || showAlert });
+		// Waiting keeps the order, as simultaneous requests may overtake each other.
+		await invoke("update_image", { context: slot, image: image.toDataURL("image/jpeg"), animation, temporary: pressed || showOk || showAlert });
 	}
 }
 
@@ -244,12 +246,8 @@ const MAX_PICTURE_SIZE = 576;
 
 /** Prepares a picture that does not move to be used for a key. */
 export async function resizeImage(source: string): Promise<string | undefined> {
-	const image = document.createElement("img");
-	image.crossOrigin = "anonymous";
-	image.src = source;
-	await new Promise((resolve, reject) => {
-		image.onload = resolve;
-		image.onerror = () => reject(new Error("the file is damaged or has an unknown format"));
+	const image = await loadImage(source).catch(() => {
+		throw new Error("the file is damaged or has an unknown format");
 	});
 
 	const size = Math.max(MIN_PICTURE_SIZE, Math.min(MAX_PICTURE_SIZE, Math.max(image.width, image.height)));

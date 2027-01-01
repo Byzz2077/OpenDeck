@@ -8,19 +8,18 @@
 	import Popup from "./Popup.svelte";
 	import Switch from "./Switch.svelte";
 
+	import { buildInfo, isLinux, isWindows } from "$lib/buildInfo";
+	import { listenWhileMounted } from "$lib/events";
 	import { t } from "$lib/i18n";
 	import { settings } from "$lib/settings";
 	import { PRODUCT_NAME } from "$lib/singletons";
 
 	import { invoke } from "@tauri-apps/api/core";
-	import { listen } from "@tauri-apps/api/event";
 	import { message } from "@tauri-apps/plugin-dialog";
 
 	let showPopup = false;
-	let buildInfo: string;
-	(async () => (buildInfo = await invoke("get_build_info")))();
 
-	listen("device_brightness", ({ payload }: { payload: { action: string; value: number } }) => {
+	listenWhileMounted<{ action: string; value: number }>("device_brightness", (payload) => {
 		if (!$settings) return;
 		let value = $settings.brightness;
 		switch (payload.action) {
@@ -49,7 +48,10 @@
 		await invoke("restore_config_directory");
 	}
 
-	$: platform = buildInfo?.split("</summary>")[0] ?? "";
+	function setSleepTimeout(input: HTMLInputElement) {
+		const value = input.valueAsNumber;
+		if ($settings && Number.isInteger(value) && value >= 0) $settings.sleep_timeout_minutes = value;
+	}
 
 	const LANGUAGES = {
 		de: "Deutsch",
@@ -104,7 +106,8 @@
 						<input
 							type="number"
 							min="0"
-							bind:value={$settings.sleep_timeout_minutes}
+							value={$settings.sleep_timeout_minutes}
+							on:input={(event) => setSleepTimeout(event.currentTarget)}
 							class="w-18 h-11 px-3 text-center bg-neutral-700 rounded-xl"
 							id="settings-sleep_timeout_minutes"
 						/>
@@ -140,7 +143,7 @@
 				/>
 				<Switch
 					label={label($t("settings.autolaunch"))}
-					description={platform.includes("linux") ? $t("settings.autolaunch.tooltip.2", { PRODUCT_NAME }) : ""}
+					description={$isLinux ? $t("settings.autolaunch.tooltip.2", { PRODUCT_NAME }) : ""}
 					bind:checked={$settings.autolaunch}
 				/>
 				<Switch label={label($t("settings.updatecheck"))} bind:checked={$settings.updatecheck} />
@@ -149,7 +152,7 @@
 
 			<section class="settings-group">
 				<h3>{$t("settings.group.advanced")}</h3>
-				{#if !platform.includes("windows")}
+				{#if !$isWindows}
 					<Switch
 						label={label($t("settings.separatewine"))}
 						description={$t("settings.separatewine.tooltip", { PRODUCT_NAME })}
@@ -167,7 +170,7 @@
 			</section>
 
 			<div class="px-2 text-xs text-neutral-400">
-				{@html buildInfo}
+				{@html $buildInfo}
 			</div>
 		</div>
 	{/if}

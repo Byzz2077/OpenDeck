@@ -27,7 +27,8 @@
 
 	const MAX_RESULTS = 8;
 
-	$: entries = buildEntries(sections, $profilePreviews[device.id] ?? {});
+	// Plugins change keys all the time, so this is only kept up to date while it is needed.
+	$: entries = show ? buildEntries(sections, $profilePreviews[device.id] ?? {}) : [];
 	function buildEntries(sections: ProfileSection[], previews: (typeof $profilePreviews)[string]): Result[] {
 		const ids = sections.flatMap(({ groups }) => groups.flatMap(({ pages }) => pages.map(({ id }) => id)));
 		const profiles: Result[] = ids.map((id) => ({ name: displayName(id), detail: $t("profile_manager.label"), profile: id, image: null, context: null }));

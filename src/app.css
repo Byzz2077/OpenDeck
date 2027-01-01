@@ -256,6 +256,14 @@ input[type="range"] {
 	background: var(--color-neutral-600);
 }
 
+.colour-input {
+	flex-shrink: 0;
+	width: 2.25rem;
+	height: 1.75rem;
+	border-radius: 0.5rem;
+	background: none;
+}
+
 .settings-group {
 	padding: 0.875rem 1.125rem 0.375rem;
 	border-radius: 1.25rem;
