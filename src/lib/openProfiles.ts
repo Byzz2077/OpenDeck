@@ -69,12 +69,13 @@ export async function openProfile(device: string, id: string): Promise<void> {
 
 /** Loads everything that is shown about a device that was connected, and lets its plugins draw the keys. */
 export async function startDevice(device: string) {
-	await loadProfiles(device);
-	await takeOverColours(device);
+	// The keys come first, as loading all profiles takes longer the more there are.
 	await enqueue(device, async () => {
 		const { id } = await invoke<Profile>("get_selected_profile", { device });
 		await switchProfile(device, id);
 	});
+	await loadProfiles(device);
+	await takeOverColours(device);
 }
 
 const openDevices = () => Object.keys(get(openProfiles));

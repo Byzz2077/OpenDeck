@@ -165,7 +165,13 @@ test("Keys still open the right page after profiles were renamed and pages were 
 	await until("they are numbered again", async () => (await numbers()).join() == "1Page 1,2Page 2,3Page 3,4Page 4");
 
 	// What opened the profile still opens its first page, and what opened a certain page still opens that one.
-	assert.deepEqual([target(app, "Default", 0), target(app, "Default", 1), key(app, "Default", 2).children[0].settings.profile], ["GIFs 3", "GIFs 3", "GIFs 3"]);
+	await until("the keys open the new first page", () => {
+		assert.deepEqual(
+			[target(app, "Default", 0), target(app, "Default", 1), key(app, "Default", 2).children[0].settings.profile],
+			["GIFs 3", "GIFs 3", "GIFs 3"],
+		);
+		return true;
+	});
 	await applicationsOpen(app, { game: { [DEVICE]: "GIFs 3" }, other: { [DEVICE]: "GIFs 3" } });
 	// The touch points are not for certain pages any more, so that they follow every order.
 	for (const id of ids) assert.deepEqual([action(app, id, 8), action(app, id, 9)], [`${STARTER_PACK}.previouspage`, `${STARTER_PACK}.nextpage`]);
@@ -297,8 +303,8 @@ test(
 		await show(app, "GIFs", "GIFs 1");
 		await moveWithArrow(app, "Page 4", "ArrowLeft");
 		await until("the order is saved", () => pages(app)?.[2] == "GIFs 4");
+		await until("the other touch points follow the order", () => action(app, "GIFs 2", 9) == `${STARTER_PACK}.nextpage`);
 		assert.deepEqual([target(app, "GIFs 1", 8), target(app, "GIFs 1", 9)], ["GIFs 4", "GIFs 3"]);
-		assert.equal(action(app, "GIFs 2", 9), `${STARTER_PACK}.nextpage`);
 		// What is opened when it is held does not keep it from following the order.
 		assert.equal(action(app, "GIFs 2", 8), `${STARTER_PACK}.previouspage`);
 		assert.deepEqual(key(app, "GIFs 2", 8).settings, { hold: "Audio" });

@@ -96,6 +96,10 @@ function drawPicture(context: CanvasRenderingContext2D, state: ActionState, imag
 	context.drawImage(image, x, y, xScaled, yScaled);
 }
 
+function fontOf(state: ActionState, size: number): string {
+	return (state.style.includes("Bold") ? "bold " : "") + (state.style.includes("Italic") ? "italic " : "") + `${size}px "${state.family}", sans-serif`;
+}
+
 function drawText(context: CanvasRenderingContext2D, state: ActionState) {
 	const { width, height } = context.canvas;
 	// Use height for scale to handle rectangular infobar canvases
@@ -103,7 +107,7 @@ function drawText(context: CanvasRenderingContext2D, state: ActionState) {
 	const textSource = state.text_override || state.text;
 	const size = state.size * 2 * scale;
 	context.textAlign = "center";
-	context.font = (state.style.includes("Bold") ? "bold " : "") + (state.style.includes("Italic") ? "italic " : "") + `${size}px "${state.family}", sans-serif`;
+	context.font = fontOf(state, size);
 	context.fillStyle = state.colour;
 	context.strokeStyle = state.stroke_colour;
 	context.lineWidth = state.stroke_size * scale;
@@ -187,6 +191,9 @@ export async function renderImage(
 			console.error("Could not read the overlay of a plugin");
 		}
 	}
+	// Another font would be used for as long as this one has not been loaded.
+	const text = state.show && (state.text_override || state.text);
+	if (text) await document.fonts.load(fontOf(state, 16), text).catch(() => console.error(`Could not load the font ${state.family}`));
 	const symbols: HTMLImageElement[] = [];
 	if (showOk) symbols.push(await loadImage("/ok.png"));
 	if (showAlert) symbols.push(await loadImage("/alert.png"));
@@ -224,7 +231,7 @@ export async function renderImage(
 		const animation = animated
 			? {
 					source: state.image_override,
-					overlay: badge || (state.show && (state.text_override || state.text)) || symbols.length ? overlay.toDataURL() : null,
+					overlay: badge || text || symbols.length ? overlay.toDataURL() : null,
 					background: state.background_colour,
 					scale: Math.max(10, state.image_scale || 100),
 					x: state.image_x,
