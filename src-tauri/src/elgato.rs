@@ -10,7 +10,7 @@ use anyhow::Context as _;
 use dashmap::DashMap;
 use elgato_streamdeck::{
 	AsyncStreamDeck, DeviceStateUpdate, StreamDeckError,
-	images::{ImageRect, convert_image_with_format_async},
+	images::{ImageRect, convert_image_async, convert_image_with_format_async},
 	info::{ImageRotation, Kind},
 };
 use image::{DynamicImage, GenericImageView as _, imageops::FilterType};
@@ -126,6 +126,21 @@ async fn draw(device: &AsyncStreamDeck, context: &Context, image: Option<Dynamic
 		},
 	}
 	Ok(())
+}
+
+/// Convert an image to the format that the keys of a device expect, if it is connected.
+pub fn encode_key(id: &str, image: DynamicImage) -> Result<Option<Vec<u8>>, anyhow::Error> {
+	Ok(connected(id).map(|device| convert_image_async(device.kind(), image)).transpose()?)
+}
+
+/// Show an image on a key that has been converted before.
+pub async fn show_encoded(context: &Context, image: &[u8]) -> Result<(), anyhow::Error> {
+	send(&context.device, |device| async move {
+		device.write_image(context.position, image).await?;
+		device.flush().await?;
+		Ok(())
+	})
+	.await
 }
 
 /// Width and height of the images that the keys of a device show.

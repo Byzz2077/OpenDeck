@@ -4,11 +4,14 @@
 //! and the frames are drawn here for as long as the key shows them.
 //!
 //! Each animation has a thread of its own. The timers of the async runtime are only accurate to about 16 ms on Windows, which is
-//! half of the time that a frame is shown for, while threads can sleep precisely. Only one frame is in memory at a time.
+//! half of the time that a frame is shown for, while threads can sleep precisely.
+//!
+//! Converting frames is most of the work, so those of a short animation are kept as they were sent to the device. Once it has
+//! been played, nothing has to be decoded or drawn until the key looks different. Otherwise, only one frame is in memory at a time.
 
 use crate::animated_pictures::{SIZE, convert};
 use crate::encoder_layouts::generate_encoder_image;
-use crate::events::outbound::devices::{Picture, key_size, send_frame, send_image};
+use crate::events::outbound::devices::{Frame, Picture, encode_frame, key_size, send_frame, send_image};
 use crate::key_drawing::{Animation, Look};
 use crate::shared::{Context, DEVICES};
 
@@ -22,7 +25,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use dashmap::DashMap;
 use image::RgbaImage;
-use image_webp::{DecodingError, WebPDecoder};
+use image_webp::WebPDecoder;
 use tokio::runtime::Handle;
 use tokio::sync::Mutex;
 
@@ -32,16 +35,26 @@ const MAX_LAG: Duration = Duration::from_millis(500);
 const SLEEP_INTERVAL: Duration = Duration::from_millis(250);
 /// How long to wait after a frame could not be sent.
 const RETRY_INTERVAL: Duration = Duration::from_millis(100);
+/// Animations with more frames than this are converted each time. It limits how much memory is used, and how many frames have to
+/// be decoded at once to go on from the same place when a key looks different.
+const MAX_KEPT_FRAMES: usize = 150;
 /// How often it is logged that frames were skipped.
 const REPORT_INTERVAL: Duration = Duration::from_secs(60);
 
 trait Source: BufRead + Seek + Send {}
 impl<T: BufRead + Seek + Send> Source for T {}
 
-/// Reads an animation frame by frame, over and over again.
+/// Reads an animation frame by frame, over and over again. Frames are only decoded if they are needed.
 struct Reader {
 	decoder: WebPDecoder<Box<dyn Source>>,
+	/// The frame that was decoded last.
 	frame: RgbaImage,
+	/// How many frames were decoded since the start of the animation.
+	decoded: usize,
+	/// The number of the current frame.
+	position: usize,
+	/// How long the frames are shown for, as far as they are known.
+	delays: Vec<Duration>,
 }
 
 impl Reader {
@@ -65,24 +78,54 @@ impl Reader {
 		};
 
 		let decoder = WebPDecoder::new(source)?;
-		if !decoder.is_animated() || !decoder.has_alpha() || decoder.dimensions() != (SIZE, SIZE) {
+		if !decoder.is_animated() || !decoder.has_alpha() || decoder.dimensions() != (SIZE, SIZE) || decoder.num_frames() == 0 {
 			bail!("the animation has an unexpected format");
 		}
 		let frame = RgbaImage::new(SIZE, SIZE);
-		Ok(Some(Self { decoder, frame }))
+		Ok(Some(Self {
+			// The first frame comes next.
+			position: decoder.num_frames() as usize - 1,
+			decoder,
+			frame,
+			decoded: 0,
+			delays: vec![],
+		}))
+	}
+
+	fn len(&self) -> usize {
+		self.decoder.num_frames() as usize
 	}
 
 	/// Goes on to the next frame, and returns how long it is shown for.
 	fn advance(&mut self) -> Result<Duration> {
-		let delay = match self.decoder.read_frame(&mut self.frame) {
-			Err(DecodingError::NoMoreFrames) => {
-				self.decoder.reset_animation();
-				self.decoder.read_frame(&mut self.frame)
+		self.position = (self.position + 1) % self.len();
+		if self.position == self.delays.len() {
+			self.decode()?;
+		}
+		Ok(self.delays[self.position])
+	}
+
+	/// The current frame.
+	fn frame(&mut self) -> Result<&RgbaImage> {
+		self.decode()?;
+		Ok(&self.frame)
+	}
+
+	/// Decodes everything up to the current frame, as each one only contains what has changed.
+	fn decode(&mut self) -> Result<()> {
+		if self.decoded > self.position + 1 {
+			self.decoder.reset_animation();
+			self.decoded = 0;
+		}
+		while self.decoded <= self.position {
+			let delay = self.decoder.read_frame(&mut self.frame)?;
+			if self.decoded == self.delays.len() {
+				// A damaged file must not keep the thread busy.
+				self.delays.push(Duration::from_millis(delay.max(10).into()));
 			}
-			result => result,
-		}?;
-		// A damaged file must not keep the thread busy.
-		Ok(Duration::from_millis(delay.max(10).into()))
+			self.decoded += 1;
+		}
+		Ok(())
 	}
 }
 
@@ -114,6 +157,39 @@ struct Player {
 	look: Look,
 	/// Missing until it has been opened.
 	reader: Option<Reader>,
+	/// The frames that were sent with the current look, by their number.
+	kept: Vec<Option<Frame>>,
+}
+
+impl Player {
+	fn new(source: String, look: Look) -> Self {
+		Self {
+			source,
+			look,
+			reader: None,
+			kept: vec![],
+		}
+	}
+
+	fn set_look(&mut self, look: Look) {
+		self.look = look;
+		self.kept.clear();
+	}
+
+	/// The current frame as it is sent to the device. Returns nothing if there is none yet, or if the device is not connected.
+	fn frame(&mut self, encode: impl FnOnce(RgbaImage) -> Result<Option<Frame>>) -> Result<Option<Frame>> {
+		let Some(reader) = &mut self.reader else { return Ok(None) };
+		let position = reader.position;
+		if let Some(Some(frame)) = self.kept.get(position) {
+			return Ok(Some(frame.clone()));
+		}
+		let frame = encode(self.look.draw(reader.frame()?))?;
+		if reader.len() <= MAX_KEPT_FRAMES {
+			self.kept.resize(reader.len(), None);
+			self.kept[position] = frame.clone();
+		}
+		Ok(frame)
+	}
 }
 
 /// What a slot of a device shows. It is locked while an image is sent, so that a late frame never replaces a newer image.
@@ -180,24 +256,23 @@ pub async fn show(context: Context, image: Option<String>, animation: Option<Ani
 
 	// The animation goes on if only something else has changed, such as the title or whether the key is pressed.
 	if let Some(player) = slot.player.as_mut().filter(|player| player.source == animation.source) {
-		player.look = look;
-		return match &player.reader {
-			Some(reader) => send_frame(&context, player.look.draw(&reader.frame)).await,
-			None => send_image(&context, picture).await,
+		player.set_look(look);
+		let Some(reader) = &mut player.reader else { return send_image(&context, picture).await };
+		let frame = encode_frame(&context.device, player.look.draw(reader.frame()?)).await?;
+		return match frame {
+			Some(frame) => send_frame(&context, frame).await,
+			None => Ok(()),
 		};
 	}
 
 	slot.stop();
 	let generation = slot.generation;
-	slot.player = Some(Player {
-		source: animation.source.clone(),
-		look,
-		reader: None,
-	});
+	slot.player = Some(Player::new(animation.source.clone(), look));
 	let (thread_context, thread_slot, runtime) = (context.clone(), slot_lock.clone(), Handle::current());
 	let thread = std::thread::Builder::new().name("animation".to_owned()).spawn(move || {
+		let encode = |frame| runtime.block_on(encode_frame(&thread_context.device, frame));
 		let send = |frame| runtime.block_on(send_frame(&thread_context, frame));
-		if let Err(error) = play(&thread_context, &thread_slot, generation, &animation.source, send) {
+		if let Err(error) = play(&thread_context, &thread_slot, generation, &animation.source, encode, send) {
 			log::warn!("Failed to play an animated picture: {error}");
 		}
 	});
@@ -207,7 +282,7 @@ pub async fn show(context: Context, image: Option<String>, animation: Option<Ani
 	send_image(&context, picture).await
 }
 
-fn play(context: &Context, slot: &Mutex<Slot>, generation: u64, source: &str, send: impl Fn(RgbaImage) -> Result<()>) -> Result<()> {
+fn play(context: &Context, slot: &Mutex<Slot>, generation: u64, source: &str, encode: impl Fn(RgbaImage) -> Result<Option<Frame>>, send: impl Fn(Frame) -> Result<()>) -> Result<()> {
 	let Some(mut reader) = Reader::open(source)? else { return Ok(()) };
 	let first_delay = reader.advance()?;
 	let mut opened = Some(reader);
@@ -230,8 +305,8 @@ fn play(context: &Context, slot: &Mutex<Slot>, generation: u64, source: &str, se
 				skipped += clock.advance(Instant::now(), || reader.advance())?;
 			}
 			// Nobody can see the keys of a sleeping device.
-			if !is_asleep && let Some(reader) = &player.reader {
-				let result = send(player.look.draw(&reader.frame));
+			if !is_asleep {
+				let result = player.frame(&encode).and_then(|frame| frame.map_or(Ok(()), &send));
 				// The animation goes on in any case. It is stopped if the device is unplugged.
 				if let Err(error) = &result
 					&& !is_failing
@@ -296,17 +371,31 @@ mod tests {
 
 	const FRAME: Duration = Duration::from_millis(40);
 
+	fn url(frames: &[(image::Rgba<u8>, u64)]) -> String {
+		use base64::Engine;
+		format!("data:image/gif;base64,{}", base64::engine::general_purpose::STANDARD.encode(gif(8, 8, frames)))
+	}
+
+	/// Converts a frame to the colour in its middle.
+	fn middle(frame: RgbaImage) -> Result<Option<Frame>> {
+		Ok(Some(Frame::Encoded(frame.get_pixel(50, 50).0.into())))
+	}
+
+	fn colour(frame: &Frame) -> [u8; 4] {
+		match frame {
+			Frame::Encoded(bytes) => bytes[..].try_into().unwrap(),
+			Frame::Url(_) => panic!("it is not a colour"),
+		}
+	}
+
 	#[test]
 	fn animations_are_repeated() {
-		use base64::Engine;
-		let gif = gif(8, 8, &[(RED, 100), (BLUE, 200)]);
-		let url = format!("data:image/gif;base64,{}", base64::engine::general_purpose::STANDARD.encode(gif));
-		let mut reader = Reader::open(&url).unwrap().unwrap();
+		let mut reader = Reader::open(&url(&[(RED, 100), (BLUE, 200)])).unwrap().unwrap();
 		for _ in 0..3 {
 			assert_eq!(reader.advance().unwrap(), Duration::from_millis(100));
-			assert_eq!(reader.frame.get_pixel(70, 70), &RED);
+			assert_eq!(reader.frame().unwrap().get_pixel(70, 70), &RED);
 			assert_eq!(reader.advance().unwrap(), Duration::from_millis(200));
-			assert_eq!(reader.frame.get_pixel(70, 70), &BLUE);
+			assert_eq!(reader.frame().unwrap().get_pixel(70, 70), &BLUE);
 		}
 	}
 
@@ -349,8 +438,55 @@ mod tests {
 	}
 
 	#[test]
+	fn skipped_frames_are_only_decoded_if_they_are_needed() {
+		let colours = (0..10).map(|i| image::Rgba([i * 20, 255, 0, 255])).collect::<Vec<_>>();
+		let mut reader = Reader::open(&url(&colours.iter().map(|colour| (*colour, 50)).collect::<Vec<_>>())).unwrap().unwrap();
+		// The delays are known after the first round.
+		for _ in 0..10 {
+			reader.advance().unwrap();
+		}
+		for steps in [1, 4, 9, 10, 13] {
+			let (position, decoded) = (reader.position, reader.decoded);
+			for _ in 0..steps {
+				assert_eq!(reader.advance().unwrap(), Duration::from_millis(50));
+			}
+			assert_eq!(reader.decoded, decoded);
+			assert_eq!(reader.frame().unwrap().get_pixel(70, 70), &colours[(position + steps) % 10]);
+		}
+	}
+
+	#[test]
+	fn frames_are_converted_once_for_each_look() {
+		let look = |background: &str| {
+			let description = serde_json::json!({ "source": "", "overlay": null, "background": background, "scale": 50, "x": 0.0, "y": 0.0, "rotation": 0, "pressed": false });
+			Look::new(&serde_json::from_value(description).unwrap(), 96).unwrap()
+		};
+		let mut player = Player::new(url(&[(RED, 50), (BLUE, 50)]), look("#000000"));
+		player.reader = Reader::open(&player.source).unwrap();
+		let converted = std::cell::Cell::new(0);
+		let play = |player: &mut Player, x: u32| {
+			player.reader.as_mut().unwrap().advance().unwrap();
+			let frame = player.frame(|key| {
+				converted.set(converted.get() + 1);
+				Ok(Some(Frame::Encoded(key.get_pixel(x, 50).0.into())))
+			});
+			colour(&frame.unwrap().unwrap())
+		};
+		for _ in 0..5 {
+			assert_eq!([play(&mut player, 50), play(&mut player, 50)], [RED.0, BLUE.0]);
+		}
+		assert_eq!(converted.get(), 2);
+
+		// It goes on from the same place when the key looks different.
+		play(&mut player, 50);
+		player.set_look(look("#00FF00"));
+		assert_eq!(play(&mut player, 50), BLUE.0);
+		assert_eq!(play(&mut player, 2), [0, 255, 0, 255]);
+		assert_eq!(converted.get(), 4);
+	}
+
+	#[test]
 	fn animations_go_on_after_frames_could_not_be_sent() {
-		use base64::Engine;
 		use std::sync::mpsc::channel;
 		let context = Context {
 			device: "no-device".to_owned(),
@@ -358,27 +494,23 @@ mod tests {
 			controller: "Keypad".to_owned(),
 			position: 0,
 		};
-		let source = format!("data:image/gif;base64,{}", base64::engine::general_purpose::STANDARD.encode(gif(8, 8, &[(RED, 30), (BLUE, 30)])));
+		let source = url(&[(RED, 30), (BLUE, 30)]);
 		let description = serde_json::json!({ "source": source, "overlay": null, "background": "#000000", "scale": 100, "x": 0.0, "y": 0.0, "rotation": 0, "pressed": false });
 		let look = Look::new(&serde_json::from_value(description).unwrap(), 96).unwrap();
 		let slot = Arc::new(Mutex::new(Slot::default()));
-		slot.blocking_lock().player = Some(Player {
-			source: source.clone(),
-			look,
-			reader: None,
-		});
+		slot.blocking_lock().player = Some(Player::new(source.clone(), look));
 
 		let (sender, frames) = channel();
 		let thread_slot = slot.clone();
 		let thread = std::thread::spawn(move || {
 			let attempts = std::cell::Cell::new(0);
-			play(&context, &thread_slot, 0, &source, |frame| {
+			play(&context, &thread_slot, 0, &source, middle, |frame| {
 				attempts.set(attempts.get() + 1);
 				// It works at first, fails a few times in a row, and works again.
 				if (4..8).contains(&attempts.get()) {
 					bail!("the transfer was aborted");
 				}
-				Ok(sender.send(frame.get_pixel(50, 50).0)?)
+				Ok(sender.send(colour(&frame))?)
 			})
 		});
 		let shown = (0..20).map(|_| frames.recv_timeout(Duration::from_secs(5)).expect("the animation has stopped")).collect::<Vec<_>>();
