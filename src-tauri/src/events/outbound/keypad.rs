@@ -141,7 +141,7 @@ async fn run_multi_action(context: Context, children: Vec<ActionInstance>, delay
 		}
 	}
 
-	mark_profile_stale(&context.device, &mut locks).await?;
+	mark_profile_stale(&context.device, &context.profile, &mut locks);
 
 	Ok(())
 }
@@ -204,7 +204,7 @@ pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	};
 
 	let _ = update_state(crate::APP_HANDLE.get().unwrap(), instance.context.clone(), &mut locks).await;
-	mark_profile_stale(device, &mut locks).await?;
+	mark_profile_stale(device, &context.profile, &mut locks);
 
 	Ok(())
 }

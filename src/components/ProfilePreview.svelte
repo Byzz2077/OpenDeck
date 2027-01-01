@@ -33,6 +33,7 @@
 				<img
 					src={image}
 					alt=""
+					draggable="false"
 					class="w-full h-full object-cover"
 					on:error={(event) => event.currentTarget instanceof HTMLElement && (event.currentTarget.style.display = "none")}
 				/>

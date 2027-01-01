@@ -4,7 +4,7 @@ use crate::assistant::drafts::note_user_edit;
 use crate::key_drawing::Animation;
 use crate::pictures;
 use crate::shared::{Action, ActionContext, ActionInstance, ActionState, Context};
-use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_profile, save_profile_now};
+use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_instance_mut, get_slot, get_slot_mut, save_profile};
 
 use std::sync::LazyLock;
 
@@ -51,7 +51,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 			let _ = update_state(&app, parent.context.clone(), &mut locks).await;
 		}
 
-		save_profile_now(&context.device, &mut locks).await?;
+		save_profile(&context.device, &context.profile, &mut locks).await?;
 		drop(locks);
 		let _ = crate::events::outbound::will_appear::will_appear(&instance).await;
 
@@ -75,7 +75,7 @@ pub async fn create_instance(app: AppHandle, mut action: Action, context: Contex
 		*slot = Some(instance.clone());
 		let slot = slot.clone();
 
-		save_profile_now(&context.device, &mut locks).await?;
+		save_profile(&context.device, &context.profile, &mut locks).await?;
 		let _ = crate::events::outbound::will_appear::will_appear(&instance).await;
 
 		Ok(slot)
@@ -137,7 +137,7 @@ pub async fn replace_instance(app: AppHandle, action: Action, context: Context) 
 		// The plugin may have changed the state in the meantime, so only the chosen parts are replaced.
 		keep_look(&look, instance);
 	}
-	save_profile_now(&context.device, &mut locks).await?;
+	save_profile(&context.device, &context.profile, &mut locks).await?;
 	Ok(get_slot_mut(&context, &mut locks).await?.clone())
 }
 
@@ -194,7 +194,7 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 		}
 	}
 
-	save_profile_now(&destination.device, &mut locks).await?;
+	save_profile(&destination.device, &destination.profile, &mut locks).await?;
 
 	Ok(Some(new))
 }
@@ -252,7 +252,7 @@ pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
 		}
 	}
 
-	save_profile_now(&context.device, &mut locks).await?;
+	save_profile(&context.device, &context.profile, &mut locks).await?;
 
 	Ok(())
 }
@@ -289,7 +289,7 @@ pub async fn set_state(context: ActionContext, index: u16, state: ActionState) -
 		*image = current;
 	}
 	let clone = reference.clone();
-	save_profile_now(&context.device, &mut locks).await?;
+	save_profile(&context.device, &context.profile, &mut locks).await?;
 	if let Some(instance) = get_instance_mut(&context, &mut locks).await? {
 		pictures::remove_unused(instance);
 	}
@@ -332,7 +332,7 @@ pub async fn set_instance_settings(app: AppHandle, context: ActionContext, setti
 	};
 	instance.settings = settings;
 	let _ = crate::events::outbound::settings::did_receive_settings(instance, false).await;
-	save_profile_now(&context.device, &mut locks).await?;
+	save_profile(&context.device, &context.profile, &mut locks).await?;
 	update_state(&app, context, &mut locks).await?;
 	Ok(())
 }
@@ -362,7 +362,7 @@ pub async fn set_child_delay(parent_context: ActionContext, index: usize, delay_
 	}
 	let parent_settings = parent.settings.clone();
 
-	save_profile_now(&parent_context.device, &mut locks).await?;
+	save_profile(&parent_context.device, &parent_context.profile, &mut locks).await?;
 	Ok(parent_settings)
 }
 

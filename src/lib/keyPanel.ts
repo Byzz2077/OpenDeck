@@ -4,7 +4,7 @@ import type { DeviceInfo } from "./DeviceInfo.ts";
 import type { Profile } from "./Profile.ts";
 
 import { linkedProfile } from "./profileLinks.ts";
-import { displayName, type PageSet, siblingNumber } from "./profileNames.ts";
+import { type PagedProfile, profileName, siblingNumber } from "./profileNames.ts";
 import { inspectedInstance } from "./propertyInspector.ts";
 
 import { type Writable, writable } from "svelte/store";
@@ -43,13 +43,13 @@ export function describeSlot({ controller, position }: Context, device: DeviceIn
 type Translate = (key: string, values?: { [name: string]: string | number }) => string;
 
 /** What is written on a slot without a display, such as a touch point. */
-export function describeInstance(instance: ActionInstance, profile: string | undefined, sets: PageSet[], t: Translate): string {
+export function describeInstance(instance: ActionInstance, profile: string | undefined, profiles: PagedProfile[], t: Translate): string {
 	const state = instance.states[instance.current_state];
 	if (state?.text_override) return state.text_override;
 	const target = linkedProfile(instance.settings);
 	if (!target) return state?.text || instance.action.name;
-	const n = siblingNumber(target, profile, sets);
-	return n ? t("pages.n", { n }) : displayName(target);
+	const n = siblingNumber(target, profile, profiles);
+	return n ? t("pages.n", { n }) : profileName(target, profiles);
 }
 
 export function slotsOf(profile: Profile, controller: string): (ActionInstance | null)[] {

@@ -196,7 +196,13 @@ export class AiApp {
 	}
 }
 
-type Options = { settings?: Json; profiles?: { [id: string]: { [position: number]: Json } }; dials?: number };
+type Options = {
+	settings?: Json;
+	profiles?: { [id: string]: { [position: number]: Json } };
+	/** Other files of the configuration. */
+	files?: { [path: string]: Json };
+	dials?: number;
+};
 
 export class App {
 	readonly home = Deno.makeTempDirSync({ prefix: "opendeck-test-" });
@@ -208,7 +214,7 @@ export class App {
 	#session = "";
 	#ai: AiApp[] = [];
 
-	constructor({ settings = {}, profiles = {}, dials = 0 }: Options) {
+	constructor({ settings = {}, profiles = {}, files = {}, dials = 0 }: Options) {
 		this.deck = new Deck(dials);
 		const plugin = `${this.config}/plugins/test.sdPlugin`;
 		Deno.mkdirSync(plugin, { recursive: true });
@@ -221,6 +227,7 @@ export class App {
 		for (const [id, keys] of Object.entries(profiles)) {
 			this.write(`profiles/${DEVICE}/${id}.json`, { keys: Array.from({ length: 10 }, (_, i) => keys[i] ?? null), sliders: [], infobars: [null] });
 		}
+		for (const [path, contents] of Object.entries(files)) this.write(path, contents);
 	}
 
 	read(path: string): Json {

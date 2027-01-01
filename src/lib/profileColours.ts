@@ -1,7 +1,5 @@
 import type { ProfileGroup } from "./profileNames.ts";
 
-import { type Writable, writable } from "svelte/store";
-
 export type ProfileColour = { stage: string; accent: string };
 
 export const PROFILE_COLOURS: { [name: string]: ProfileColour & { hue: number | null } } = {
@@ -17,30 +15,6 @@ export const PROFILE_COLOURS: { [name: string]: ProfileColour & { hue: number | 
 
 // Used in turn for profiles whose icon has no distinct colour.
 const FALLBACKS = ["yellow", "green", "blue", "pink", "orange"];
-
-const STORAGE_KEY = "opendeck_profile_colours";
-
-type ChosenColours = { [device: string]: { [profile: string]: string } };
-
-function load(): ChosenColours {
-	try {
-		return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") ?? {};
-	} catch {
-		return {};
-	}
-}
-
-export const chosenColours: Writable<ChosenColours> = writable(load());
-
-export function chooseColour(device: string, profile: string, name: string) {
-	chosenColours.update((colours) => {
-		const updated = { ...colours, [device]: { ...colours[device], [profile]: name } };
-		try {
-			localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-		} catch {}
-		return updated;
-	});
-}
 
 function nearestColour(hue: number): string {
 	let nearest = "violet";
@@ -97,14 +71,23 @@ async function automaticColour(profile: string, icon: string | undefined, index:
 /** Names of the colours of every group of profiles, by the ID of its first page. */
 export type GroupColours = { [profile: string]: string };
 
-export async function automaticColours(groups: ProfileGroup[], icons: { [profile: string]: string }): Promise<GroupColours> {
+export async function automaticColours(unsorted: ProfileGroup[], icons: { [profile: string]: string }): Promise<GroupColours> {
+	// The order of the IDs stays the same when profiles are renamed and their pages are sorted, so the colours do as well.
+	const firstId = ({ pages }: ProfileGroup) => pages.map(({ id }) => id).sort()[0];
+	const keys = new Map(unsorted.map((group) => [group, firstId(group)]));
+	const groups = unsorted.toSorted((a, b) => Number(keys.get(b) == "Default") - Number(keys.get(a) == "Default") || keys.get(a)!.localeCompare(keys.get(b)!));
 	const names = await Promise.all(
 		groups.map((group, index) => {
 			const icon = group.pages.map(({ id }) => icons[id]).find((image) => image);
-			return automaticColour(group.pages[0].id, icon, Math.max(index - 1, 0));
+			return automaticColour(keys.get(group)!, icon, Math.max(index - 1, 0));
 		}),
 	);
 	return Object.fromEntries(groups.map((group, index) => [group.pages[0].id, names[index]]));
+}
+
+/** The colours that the user has chosen in place of the automatic ones. */
+export function chosenColours(groups: ProfileGroup[]): GroupColours {
+	return Object.fromEntries(groups.flatMap(({ colour, pages }) => (colour ? [[pages[0].id, colour]] : [])));
 }
 
 export function groupColour(colours: GroupColours, group: ProfileGroup | undefined): ProfileColour {

@@ -279,7 +279,7 @@ const animation = (app: App, position: number, profile = "Default") => {
 };
 
 const invoke = (app: App, command: string, args: { [name: string]: unknown }) =>
-	app.script("window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])", command, args as never);
+	app.script("return window.__TAURI_INTERNALS__.invoke(arguments[0], arguments[1])", command, args as never);
 
 test("Animated pictures are written once and stay with their key", { profiles, settings: { assistant: true } }, async (app) => {
 	const { deck } = app;
@@ -322,7 +322,7 @@ test("Animated pictures are written once and stay with their key", { profiles, s
 	await until("the key is moved", () => animation(app, 3)?.file == slower && animation(app, 0) == null);
 	assert.deepEqual(app.files(`images/${DEVICE}/Default/Keypad.0.0`), []);
 
-	// An assistant can copy it, and so can a renamed profile.
+	// An assistant can copy it, and so can a duplicate of the profile.
 	const ai = await app.connectAi();
 	const { draft } = await ai.use("create_draft", { title: "Copy" });
 	await ai.use("edit_draft", { draft, profile: "Default", keys: [{ slot: "key 5", copy_from: { slot: "key 4" } }] });
@@ -331,9 +331,11 @@ test("Animated pictures are written once and stay with their key", { profiles, s
 
 	await app.click("Other");
 	await until("the other profile is shown", () => deck.image(2) == null);
-	await invoke(app, "rename_profile", { device: DEVICE, oldId: "Default", newId: "Renamed", retain: false });
-	await until("the profile is renamed", () => animation(app, 2, "Renamed")?.file == slower);
+	const { created } = await invoke(app, "change_profiles", { device: DEVICE, change: { type: "duplicate", id: "Default", name: "Copy" } });
+	assert.equal(animation(app, 2, created)?.file, slower);
+	await invoke(app, "change_profiles", { device: DEVICE, change: { type: "delete", pages: ["Default"] } });
 	assert.deepEqual(app.files(`images/${DEVICE}/Default`), []);
+	assert.equal(animation(app, 2, created)?.file, slower);
 });
 
 test(

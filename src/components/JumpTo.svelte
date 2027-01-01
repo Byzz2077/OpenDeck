@@ -5,11 +5,12 @@
 	import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
 
 	import { t } from "$lib/i18n";
-	import { displayName } from "$lib/profileNames";
+	import { openProfile } from "$lib/openProfiles";
+	import { profileLists } from "$lib/profileLists";
+	import { profileName } from "$lib/profileNames";
 	import { profilePreviews } from "$lib/profilePreviews";
 	import { inspectedInstance, inspectedParentAction } from "$lib/propertyInspector";
 	import { getImage } from "$lib/rendererHelper";
-	import { profileManager } from "$lib/singletons";
 	import { view } from "$lib/view";
 
 	import { tick } from "svelte";
@@ -27,10 +28,11 @@
 
 	const MAX_RESULTS = 8;
 
-	$: entries = buildEntries(sections, $profilePreviews[device.id] ?? {});
-	function buildEntries(sections: ProfileSection[], previews: (typeof $profilePreviews)[string]): Result[] {
+	$: nameOf = (id: string) => profileName(id, $profileLists[device.id]);
+	$: entries = buildEntries(nameOf, sections, $profilePreviews[device.id] ?? {});
+	function buildEntries(nameOf: (id: string) => string, sections: ProfileSection[], previews: (typeof $profilePreviews)[string]): Result[] {
 		const ids = sections.flatMap(({ groups }) => groups.flatMap(({ pages }) => pages.map(({ id }) => id)));
-		const profiles: Result[] = ids.map((id) => ({ name: displayName(id), detail: $t("profile_manager.label"), profile: id, image: null, context: null }));
+		const profiles: Result[] = ids.map((id) => ({ name: nameOf(id), detail: $t("profile_manager.label"), profile: id, image: null, context: null }));
 		const keys: Result[] = ids.flatMap((id) =>
 			(previews[id]?.keys ?? []).flatMap((instance) => {
 				if (!instance) return [];
@@ -39,7 +41,7 @@
 				return [
 					{
 						name: title || instance.action.name,
-						detail: displayName(id),
+						detail: nameOf(id),
 						profile: id,
 						image: getImage(state?.image_override ?? state?.image, instance.action.icon),
 						context: instance.context,
@@ -73,7 +75,7 @@
 		show = false;
 		$inspectedParentAction = null;
 		$view = "deck";
-		await $profileManager?.openProfile(result.profile);
+		await openProfile(device.id, result.profile);
 		if (result.context) $inspectedInstance = result.context;
 	}
 
