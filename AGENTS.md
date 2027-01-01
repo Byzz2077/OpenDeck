@@ -142,6 +142,7 @@ Auto-switching: `application_watcher.rs` polls active window every 250ms, trigge
 **Button press**: `elgato.rs` → `outbound::keypad::key_down()` → WebSocket → Plugin's `key_down` handler
 **Set image**: Plugin sends `setImage` → `inbound::states::set_image()` → `update_state` event → window draws key → `update_image` command → `animations::show()` → `outbound::devices::send_image()` → `elgato::show()` or plugin that provides device
 **Dial**: Drawn in `animations::show()` before slot is locked, as drawing locks profiles. Never lock profiles while holding slot.
+**Animated picture**: `animations::play()` has thread per key. Frames kept as sent to device (`devices::Frame`) for up to `MAX_KEPT_FRAMES`, dropped when look of key changes. Anything that changes how key looks must go through `Player::set_look()`.
 **Brightness**: Always `device_sleep::apply_brightness()`, knows whether device is asleep. Never send brightness directly.
 **Overlay**: Optional `overlay` in payload of `setImage` = image drawn on top of picture chosen by user (`image_override`), ignored otherwise. Not saved, plugins resend on `willAppear`.
 **Switch page**: Starter pack sends `switchPage` with offset → `inbound::misc::switch_page()` → `store::pages::neighbour()` → same as `switchProfile`. Names only used once to take over page sets from earlier versions.

@@ -3,6 +3,8 @@ use super::{send_to_all_plugins, send_to_plugin};
 use crate::animated_pictures::SIZE;
 use crate::plugins::{DEVICE_NAMESPACES, info_param::DeviceInfo};
 
+use std::sync::Arc;
+
 use base64::Engine;
 use image::DynamicImage;
 use image::codecs::jpeg::JpegEncoder;
@@ -105,16 +107,36 @@ pub fn key_size(device: &str) -> u32 {
 	crate::elgato::key_size(device).unwrap_or(SIZE)
 }
 
+/// A frame of an animated picture in the format that a device expects, so that it can be sent again without converting it once more.
+#[derive(Clone)]
+pub enum Frame {
+	/// A data URL, for plugins that provide devices.
+	Url(Arc<str>),
+	Encoded(Arc<[u8]>),
+}
+
+/// Converts a frame for a device. Returns nothing if the device is not connected.
+pub async fn encode_frame(device: &str, frame: image::RgbaImage) -> Result<Option<Frame>, anyhow::Error> {
+	let frame = DynamicImage::from(DynamicImage::from(frame).into_rgb8());
+	if provider(device).await.is_some() {
+		return Ok(Some(Frame::Url(Picture::Drawn(frame).into_data_url()?.into())));
+	}
+	Ok(crate::elgato::encode_key(device, frame)?.map(|bytes| Frame::Encoded(bytes.into())))
+}
+
 /// Sends a frame of the animated picture of a key to a device.
-pub async fn send_frame(context: &crate::shared::Context, frame: image::RgbaImage) -> Result<(), anyhow::Error> {
+pub async fn send_frame(context: &crate::shared::Context, frame: Frame) -> Result<(), anyhow::Error> {
+	let url = match frame {
+		Frame::Encoded(bytes) => return crate::elgato::show_encoded(context, &bytes).await,
+		Frame::Url(url) => url,
+	};
 	if let Some(plugin) = provider(&context.device).await
 		&& !crate::events::is_registered(&plugin)
 	{
 		// Messages for plugins that are not running are kept until they are, which would be too much for frames.
 		return Ok(());
 	}
-	let frame = DynamicImage::from(DynamicImage::from(frame).into_rgb8());
-	send_image(context, Some(Picture::Drawn(frame))).await
+	send_image(context, Some(Picture::Encoded(url.to_string()))).await
 }
 
 pub async fn clear_screen(device: String) -> Result<(), anyhow::Error> {
