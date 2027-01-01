@@ -147,15 +147,10 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 		return Ok(None);
 	}
 
-	{
-		let locks = crate::store::profiles::acquire_locks().await;
-		let dst = crate::store::profiles::get_slot(&destination, &locks).await?;
-		if dst.is_some() {
-			return Ok(None);
-		}
-	}
-
 	let mut locks = acquire_locks_mut().await;
+	if get_slot_mut(&destination, &mut locks).await?.is_some() {
+		return Ok(None);
+	}
 	let src = get_slot_mut(&source, &mut locks).await?;
 
 	let Some(mut new) = src.clone() else {
@@ -166,11 +161,8 @@ pub async fn move_instance(source: Context, destination: Context, retain: bool) 
 		for (index, instance) in children.iter_mut().enumerate() {
 			pictures::relocate(instance, ActionContext::from_context(destination.clone(), index as u16 + 1));
 			for (i, state) in instance.states.iter_mut().enumerate() {
-				if !instance.action.states[i].image.is_empty() {
-					state.image = instance.action.states[i].image.clone();
-				} else {
-					state.image = instance.action.icon.clone();
-				}
+				let default = instance.action.states.get(i).map(|state| &state.image).filter(|image| !image.is_empty());
+				state.image = default.unwrap_or(&instance.action.icon).clone();
 			}
 		}
 	}
@@ -226,8 +218,7 @@ pub async fn remove_instance(context: ActionContext) -> Result<(), Error> {
 		}
 		let _ = remove_dir_all(pictures::directory(&instance.context)).await;
 		*slot = None;
-	} else {
-		let children = instance.children.as_mut().unwrap();
+	} else if let Some(children) = &mut instance.children {
 		for (index, child) in children.iter().enumerate() {
 			if child.context == context {
 				let _ = crate::events::outbound::will_appear::will_disappear(child, true).await;
@@ -288,9 +279,11 @@ pub async fn update_state(app: &AppHandle, context: ActionContext, locks: &mut L
 pub async fn set_state(context: ActionContext, index: u16, state: ActionState) -> Result<(), Error> {
 	let mut locks = acquire_locks_mut().await;
 	note_user_edit(&(&context).into());
-	let reference = get_instance_mut(&context, &mut locks).await?.unwrap();
-	let current = std::mem::replace(&mut reference.states[index as usize], state).image_override;
-	let image = &mut reference.states[index as usize].image_override;
+	// It may have been removed right before this change was made.
+	let Some(reference) = get_instance_mut(&context, &mut locks).await? else { return Ok(()) };
+	let Some(changed) = reference.states.get_mut(index as usize) else { return Ok(()) };
+	let current = std::mem::replace(changed, state).image_override;
+	let image = &mut changed.image_override;
 	if *image != current && image.as_ref().is_some_and(|image| pictures::is_missing(&context, image)) {
 		// The picture was replaced right before this change was made, so the change does not know about it.
 		*image = current;

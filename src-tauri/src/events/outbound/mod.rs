@@ -17,6 +17,19 @@ struct Coordinates {
 	column: u8,
 }
 
+impl Coordinates {
+	fn of(context: &crate::shared::ActionContext) -> Self {
+		if context.controller == "Encoder" {
+			return Self { row: 0, column: context.position };
+		}
+		let columns = crate::shared::DEVICES.get(&context.device).map_or(1, |device| device.columns.max(1));
+		Self {
+			row: context.position / columns,
+			column: context.position % columns,
+		}
+	}
+}
+
 #[derive(Serialize)]
 #[allow(non_snake_case)]
 struct GenericInstancePayload {
@@ -29,23 +42,9 @@ struct GenericInstancePayload {
 
 impl GenericInstancePayload {
 	fn new(instance: &crate::shared::ActionInstance) -> Self {
-		let coordinates = match &instance.context.controller[..] {
-			"Encoder" => Coordinates {
-				row: 0,
-				column: instance.context.position,
-			},
-			_ => {
-				let columns = crate::shared::DEVICES.get(&instance.context.device).unwrap().columns;
-				Coordinates {
-					row: instance.context.position / columns,
-					column: instance.context.position % columns,
-				}
-			}
-		};
-
 		Self {
 			settings: instance.settings.clone(),
-			coordinates,
+			coordinates: Coordinates::of(&instance.context),
 			controller: instance.context.controller.clone(),
 			state: instance.current_state,
 			isInMultiAction: instance.context.index != 0,
@@ -54,20 +53,10 @@ impl GenericInstancePayload {
 }
 
 async fn send_to_plugin(plugin: &str, data: &impl Serialize) -> Result<(), anyhow::Error> {
-	let message = tokio_tungstenite::tungstenite::Message::Text(serde_json::to_string(data)?.into());
-	let sockets = super::PLUGIN_SOCKETS.lock().await;
-
-	if let Some(socket) = sockets.get(plugin) {
-		socket.send(message)?;
-	} else {
-		let mut queues = super::PLUGIN_QUEUES.write().await;
-		if queues.contains_key(plugin) {
-			queues.get_mut(plugin).unwrap().push(message);
-		} else {
-			queues.insert(plugin.to_owned(), vec![message]);
-		}
+	// Multi and toggle actions are a part of the app itself.
+	if plugin != "opendeck" {
+		super::PLUGINS.send(plugin, serde_json::to_string(data)?.into());
 	}
-
 	Ok(())
 }
 
@@ -81,21 +70,7 @@ async fn send_to_all_plugins(data: &impl Serialize) -> Result<(), anyhow::Error>
 	Ok(())
 }
 
-#[allow(clippy::map_entry)]
 async fn send_to_property_inspector(context: &crate::shared::ActionContext, data: &impl Serialize) -> Result<(), anyhow::Error> {
-	let message = tokio_tungstenite::tungstenite::Message::Text(serde_json::to_string(data)?.into());
-	let sockets = super::PROPERTY_INSPECTOR_SOCKETS.lock().await;
-
-	if let Some(socket) = sockets.get(&context.to_string()) {
-		socket.send(message)?;
-	} else {
-		let mut queues = super::PROPERTY_INSPECTOR_QUEUES.write().await;
-		if queues.contains_key(&context.to_string()) {
-			queues.get_mut(&context.to_string()).unwrap().push(message);
-		} else {
-			queues.insert(context.to_string(), vec![message]);
-		}
-	}
-
+	super::PROPERTY_INSPECTORS.send(&context.to_string(), serde_json::to_string(data)?.into());
 	Ok(())
 }

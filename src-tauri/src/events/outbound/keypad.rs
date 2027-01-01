@@ -1,7 +1,7 @@
 use super::{GenericInstancePayload, send_to_plugin};
 
 use crate::events::frontend::instances::{key_moved, update_state};
-use crate::shared::{ActionContext, Context};
+use crate::shared::{ActionContext, ActionInstance, Context};
 use crate::store::profiles::{acquire_locks_mut, get_slot_mut, mark_profile_stale};
 
 use std::sync::LazyLock;
@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use dashmap::DashMap;
 use serde::Serialize;
+use tokio::sync::Mutex;
 
 static KEY_DOWN_TARGETS: LazyLock<DashMap<(String, u8), Context>> = LazyLock::new(DashMap::new);
 
@@ -46,56 +47,12 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 
 		drop(locks);
 
-		for (i, child) in children.iter().enumerate() {
-			send_to_plugin(
-				&child.action.plugin,
-				&KeyEvent {
-					event: "keyDown",
-					action: child.action.uuid.clone(),
-					context: child.context.clone(),
-					device: child.context.device.clone(),
-					payload: GenericInstancePayload::new(child),
-				},
-			)
-			.await?;
-
-			tokio::time::sleep(Duration::from_millis(100)).await;
-
-			send_to_plugin(
-				&child.action.plugin,
-				&KeyEvent {
-					event: "keyUp",
-					action: child.action.uuid.clone(),
-					context: child.context.clone(),
-					device: child.context.device.clone(),
-					payload: GenericInstancePayload::new(child),
-				},
-			)
-			.await?;
-
-			let delay = delays.get(i).copied().unwrap_or(100);
-			if delay > 0 {
-				tokio::time::sleep(Duration::from_millis(delay)).await;
+		// This can take a while, and nothing else that is pressed in the meantime would be handled before it is done.
+		tokio::spawn(async move {
+			if let Err(error) = run_multi_action(context, children, delays).await {
+				log::warn!("Failed to run a multi action: {error}");
 			}
-		}
-
-		let mut locks = acquire_locks_mut().await;
-
-		if let Some(instance) = get_slot_mut(&context, &mut locks).await?
-			&& let Some(children) = &mut instance.children
-		{
-			for child in &mut *children {
-				if child.states.len() == 2 && !child.action.disable_automatic_states {
-					child.current_state = (child.current_state + 1) % (child.states.len() as u16);
-				}
-			}
-
-			for child in children.iter().map(|x| x.context.clone()).collect::<Vec<_>>() {
-				let _ = update_state(crate::APP_HANDLE.get().unwrap(), child, &mut locks).await;
-			}
-		}
-
-		mark_profile_stale(device, &mut locks).await?;
+		});
 	} else if instance.action.uuid == "opendeck.toggleaction" {
 		let children = instance.children.as_ref().unwrap();
 		if children.is_empty() {
@@ -126,6 +83,65 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 		)
 		.await?;
 	}
+
+	Ok(())
+}
+
+/// Run the actions of a multi action one after another. Those that are started in the meantime run after it.
+async fn run_multi_action(context: Context, children: Vec<ActionInstance>, delays: Vec<u64>) -> Result<(), anyhow::Error> {
+	static RUNNING: Mutex<()> = Mutex::const_new(());
+	let _guard = RUNNING.lock().await;
+
+	for (i, child) in children.iter().enumerate() {
+		send_to_plugin(
+			&child.action.plugin,
+			&KeyEvent {
+				event: "keyDown",
+				action: child.action.uuid.clone(),
+				context: child.context.clone(),
+				device: child.context.device.clone(),
+				payload: GenericInstancePayload::new(child),
+			},
+		)
+		.await?;
+
+		tokio::time::sleep(Duration::from_millis(100)).await;
+
+		send_to_plugin(
+			&child.action.plugin,
+			&KeyEvent {
+				event: "keyUp",
+				action: child.action.uuid.clone(),
+				context: child.context.clone(),
+				device: child.context.device.clone(),
+				payload: GenericInstancePayload::new(child),
+			},
+		)
+		.await?;
+
+		let delay = delays.get(i).copied().unwrap_or(100);
+		if delay > 0 {
+			tokio::time::sleep(Duration::from_millis(delay)).await;
+		}
+	}
+
+	let mut locks = acquire_locks_mut().await;
+
+	if let Some(instance) = get_slot_mut(&context, &mut locks).await?
+		&& let Some(children) = &mut instance.children
+	{
+		for child in &mut *children {
+			if child.states.len() == 2 && !child.action.disable_automatic_states {
+				child.current_state = (child.current_state + 1) % (child.states.len() as u16);
+			}
+		}
+
+		for child in children.iter().map(|x| x.context.clone()).collect::<Vec<_>>() {
+			let _ = update_state(crate::APP_HANDLE.get().unwrap(), child, &mut locks).await;
+		}
+	}
+
+	mark_profile_stale(&context.device, &mut locks).await?;
 
 	Ok(())
 }

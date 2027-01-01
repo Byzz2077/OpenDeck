@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::io::{BufReader, Cursor, Read, Seek};
+use std::io::{Cursor, Read, Seek};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -11,7 +11,6 @@ use std::{fs, io};
 use log::{debug, trace};
 
 #[derive(Debug)]
-#[allow(dead_code)]
 pub enum ZipExtractError {
 	Io(io::Error),
 	Zip(zip::result::ZipError),
@@ -28,10 +27,20 @@ impl From<zip::result::ZipError> for ZipExtractError {
 }
 impl std::fmt::Display for ZipExtractError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		write!(f, "{:?}", self)
+		match self {
+			Self::Io(error) => error.fmt(f),
+			Self::Zip(error) => error.fmt(f),
+		}
 	}
 }
 impl std::error::Error for ZipExtractError {}
+
+/// Read an archive that is within another one.
+fn read_all(mut file: impl Read) -> io::Result<Vec<u8>> {
+	let mut contents = vec![];
+	file.read_to_end(&mut contents)?;
+	Ok(contents)
+}
 
 pub fn dir_name<S: Read + Seek>(source: S) -> Result<String, ZipExtractError> {
 	let mut archive = zip::ZipArchive::new(source)?;
@@ -39,7 +48,7 @@ pub fn dir_name<S: Read + Seek>(source: S) -> Result<String, ZipExtractError> {
 	if archive.len() == 1 {
 		let file = archive.by_index(0)?;
 		if file.is_file() {
-			return dir_name(Cursor::new(BufReader::new(file).bytes().flatten().collect::<Vec<u8>>()));
+			return dir_name(Cursor::new(read_all(file)?));
 		}
 	}
 
@@ -66,7 +75,7 @@ pub fn extract<S: Read + Seek>(source: S, target_dir: &Path, directory: Option<&
 	if archive.len() == 1 {
 		let file = archive.by_index(0)?;
 		if file.is_file() {
-			return extract(Cursor::new(BufReader::new(file).bytes().flatten().collect::<Vec<u8>>()), target_dir, directory);
+			return extract(Cursor::new(read_all(file)?), target_dir, directory);
 		}
 	}
 

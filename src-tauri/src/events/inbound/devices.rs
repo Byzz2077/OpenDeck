@@ -21,21 +21,15 @@ pub async fn register_device(uuid: &str, mut event: PayloadEvent<crate::shared::
 		event.payload.plugin = uuid.to_owned();
 		let _ = crate::events::outbound::devices::device_did_connect(&event.payload.id, (&event.payload).into()).await;
 		DEVICES.insert(event.payload.id.clone(), event.payload.clone());
-		let _ = crate::events::outbound::devices::set_device_brightness(&event.payload.id, crate::store::get_settings().value.brightness).await;
-		let _ = crate::device_sleep::apply_initial_device_sleep(&event.payload.id).await;
+		if let Err(error) = crate::device_sleep::register_device(&event.payload.id).await {
+			log::warn!("Failed to set the brightness of {}: {error}", event.payload.id);
+		}
 		crate::events::frontend::update_devices().await;
 
 		let mut locks = crate::store::profiles::acquire_locks_mut().await;
 		let selected_profile = locks.device_stores.get_selected_profile(&event.payload.id)?;
-		let profile = locks.profile_stores.get_profile_store(&DEVICES.get(&event.payload.id).unwrap(), &selected_profile)?;
-		for instance in profile
-			.value
-			.keys
-			.iter()
-			.flatten()
-			.chain(profile.value.sliders.iter().flatten())
-			.chain(profile.value.infobars.iter().flatten())
-		{
+		let profile = locks.profile_stores.get_profile_store(&event.payload, &selected_profile)?;
+		for instance in profile.value.instances() {
 			let _ = crate::events::outbound::will_appear::will_appear(instance).await;
 		}
 
@@ -53,23 +47,19 @@ pub async fn register_device(uuid: &str, mut event: PayloadEvent<crate::shared::
 
 pub async fn deregister_device(uuid: &str, event: PayloadEvent<String>) -> Result<(), anyhow::Error> {
 	if uuid.is_empty() || Some(uuid) == DEVICE_NAMESPACES.read().await.get(&event.payload[..2]).map(|x| x.as_str()) {
-		if !DEVICES.contains_key(&event.payload) {
+		let Some(device) = DEVICES.get(&event.payload).map(|device| device.clone()) else {
 			return Ok(());
-		}
+		};
 
 		let mut locks = crate::store::profiles::acquire_locks_mut().await;
 
-		let selected_profile = locks.device_stores.get_selected_profile(&event.payload)?;
-		let profile = locks.profile_stores.get_profile_store(&DEVICES.get(&event.payload).unwrap(), &selected_profile)?;
-		for instance in profile
-			.value
-			.keys
-			.iter()
-			.flatten()
-			.chain(profile.value.sliders.iter().flatten())
-			.chain(profile.value.infobars.iter().flatten())
+		// The device has to be forgotten even if its profile cannot be read.
+		if let Ok(selected_profile) = locks.device_stores.get_selected_profile(&event.payload)
+			&& let Ok(profile) = locks.profile_stores.get_profile_store(&device, &selected_profile)
 		{
-			let _ = crate::events::outbound::will_appear::will_disappear(instance, false).await;
+			for instance in profile.value.instances() {
+				let _ = crate::events::outbound::will_appear::will_disappear(instance, false).await;
+			}
 		}
 
 		// Flush any pending profile writes before removing the device.

@@ -4,31 +4,92 @@ pub mod outbound;
 
 use inbound::RegisterEvent;
 
-use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{LazyLock, Mutex};
 
 use futures::{SinkExt, StreamExt, stream::SplitSink};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
-use tokio::sync::{Mutex, RwLock};
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
-type Sockets = LazyLock<Mutex<HashMap<String, UnboundedSender<Message>>>>;
-static PLUGIN_SOCKETS: Sockets = LazyLock::new(|| Mutex::new(HashMap::new()));
-static PROPERTY_INSPECTOR_SOCKETS: Sockets = LazyLock::new(|| Mutex::new(HashMap::new()));
-static PLUGIN_QUEUES: LazyLock<RwLock<HashMap<String, Vec<Message>>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
-static PROPERTY_INSPECTOR_QUEUES: LazyLock<RwLock<HashMap<String, Vec<Message>>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+static PLUGINS: LazyLock<Clients> = LazyLock::new(Clients::default);
+static PROPERTY_INSPECTORS: LazyLock<Clients> = LazyLock::new(Clients::default);
 
-pub async fn registered_plugins() -> Vec<String> {
-	PLUGIN_SOCKETS.lock().await.keys().map(|x| x.to_owned()).collect()
+enum Client {
+	Connected(UnboundedSender<Message>),
+	/// Messages for a client that is expected to connect soon.
+	Waiting(VecDeque<Message>),
 }
 
-/// Forget a plugin's WebSocket once its process has been stopped, so that events sent before its replacement
-/// registers are queued for the new process instead of being written to the closed connection.
-pub async fn forget_plugin_socket(uuid: &str) {
-	if let Some(sender) = PLUGIN_SOCKETS.lock().await.remove(uuid) {
-		let _ = sender.send(Message::Close(None));
+/// Plugins or property inspectors that messages are sent to, by their IDs.
+#[derive(Default)]
+struct Clients(Mutex<HashMap<String, Client>>);
+
+impl Clients {
+	/// The number of messages that are kept for a client. Some never connect, such as plugins that fail to start.
+	const MAX_WAITING: usize = 1000;
+
+	fn send(&self, id: &str, message: Message) {
+		let mut clients = self.0.lock().unwrap();
+		let waiting = match clients.get_mut(id) {
+			Some(Client::Connected(sender)) => match sender.send(message) {
+				Ok(()) => return,
+				Err(error) => VecDeque::from([error.0]),
+			},
+			Some(Client::Waiting(messages)) => {
+				if messages.len() == Self::MAX_WAITING {
+					messages.pop_front();
+				}
+				messages.push_back(message);
+				return;
+			}
+			None => VecDeque::from([message]),
+		};
+		clients.insert(id.to_owned(), Client::Waiting(waiting));
 	}
+
+	fn is_connected(&self, id: &str) -> bool {
+		matches!(self.0.lock().unwrap().get(id), Some(Client::Connected(sender)) if !sender.is_closed())
+	}
+
+	/// Send messages to a client from now on, and those that it has missed. This replaces an earlier connection of it.
+	fn connect(&self, id: &str, sender: UnboundedSender<Message>) {
+		if let Some(Client::Waiting(messages)) = self.0.lock().unwrap().insert(id.to_owned(), Client::Connected(sender.clone())) {
+			for message in messages {
+				let _ = sender.send(message);
+			}
+		}
+	}
+
+	/// Forget a connection that has ended, unless the client has connected again already.
+	fn disconnect(&self, id: &str, ended: &UnboundedSender<Message>) {
+		let mut clients = self.0.lock().unwrap();
+		if matches!(clients.get(id), Some(Client::Connected(sender)) if sender.same_channel(ended)) {
+			clients.remove(id);
+		}
+	}
+
+	/// Close the connection of a client, and drop the messages that were kept for it.
+	fn forget(&self, id: &str) {
+		if let Some(Client::Connected(sender)) = self.0.lock().unwrap().remove(id) {
+			let _ = sender.send(Message::Close(None));
+		}
+	}
+}
+
+pub async fn registered_plugins() -> Vec<String> {
+	let plugins = PLUGINS.0.lock().unwrap();
+	plugins.iter().filter(|(_, client)| matches!(client, Client::Connected(_))).map(|(id, _)| id.clone()).collect()
+}
+
+pub fn is_registered(plugin: &str) -> bool {
+	PLUGINS.is_connected(plugin)
+}
+
+/// Forget a plugin once its process has been stopped. Events that are sent from now on are kept for its replacement, which must not
+/// get the ones from before, such as keys that were pressed while the plugin was not running.
+pub fn forget_plugin(uuid: &str) {
+	PLUGINS.forget(uuid);
 }
 
 /// Spawn a task that writes messages to a WebSocket in order.
@@ -47,53 +108,103 @@ fn spawn_writer(mut sink: SplitSink<WebSocketStream<TcpStream>, Message>) -> Unb
 
 /// Register a plugin or property inspector to send and receive events with its WebSocket.
 pub async fn register_plugin(event: RegisterEvent, stream: WebSocketStream<TcpStream>) {
-	let (read, write) = stream.split();
-	let sender = spawn_writer(read);
+	let (write, read) = stream.split();
+	let sender = spawn_writer(write);
 	match event {
 		RegisterEvent::RegisterPlugin { uuid } => {
-			{
-				// Hold the sockets lock while draining the queue so that no message is queued after the drain but before the insert.
-				let mut sockets = PLUGIN_SOCKETS.lock().await;
-				if sockets.contains_key(&uuid) {
-					log::error!("Plugin {} is already registered; ignoring duplicate registration", uuid);
-					return;
-				}
-				log::debug!("Registered plugin {}", uuid);
-				if let Some(queue) = PLUGIN_QUEUES.write().await.remove(&uuid) {
-					for message in queue {
-						let _ = sender.send(message);
-					}
-				}
-				sockets.insert(uuid.clone(), sender.clone());
+			if PLUGINS.is_connected(&uuid) {
+				log::error!("Plugin {} is already registered; ignoring duplicate registration", uuid);
+				return;
 			}
+			log::debug!("Registered plugin {}", uuid);
+			PLUGINS.connect(&uuid, sender.clone());
 			tokio::spawn(async move {
 				let uuid = uuid;
-				write.for_each(|event| inbound::process_incoming_message(event, &uuid, false)).await;
-				// Only forget this connection's own socket: a restarted plugin may have registered a new one already.
-				let mut sockets = PLUGIN_SOCKETS.lock().await;
-				if sockets.get(&uuid).is_some_and(|socket| socket.same_channel(&sender)) {
-					sockets.remove(&uuid);
-				}
+				read.for_each(|event| inbound::process_incoming_message(event, &uuid, false)).await;
+				PLUGINS.disconnect(&uuid, &sender);
 			});
 		}
 		RegisterEvent::RegisterPropertyInspector { uuid } => {
-			{
-				let mut sockets = PROPERTY_INSPECTOR_SOCKETS.lock().await;
-				if sockets.contains_key(&uuid) {
-					return;
-				}
-				if let Some(queue) = PROPERTY_INSPECTOR_QUEUES.write().await.remove(&uuid) {
-					for message in queue {
-						let _ = sender.send(message);
-					}
-				}
-				sockets.insert(uuid.clone(), sender);
-			}
+			// It is loaded again at times, and the new one may be faster than the end of the old one.
+			PROPERTY_INSPECTORS.connect(&uuid, sender.clone());
 			tokio::spawn(async move {
 				let uuid = uuid;
-				write.for_each(|event| inbound::process_incoming_message_pi(event, &uuid)).await;
-				PROPERTY_INSPECTOR_SOCKETS.lock().await.remove(&uuid);
+				read.for_each(|event| inbound::process_incoming_message_pi(event, &uuid)).await;
+				PROPERTY_INSPECTORS.disconnect(&uuid, &sender);
 			});
 		}
 	};
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	use tokio::sync::mpsc::UnboundedReceiver;
+
+	fn received(receiver: &mut UnboundedReceiver<Message>) -> Vec<String> {
+		std::iter::from_fn(|| receiver.try_recv().ok()).map(|message| message.to_string()).collect()
+	}
+
+	#[test]
+	fn messages_are_kept_until_a_client_connects() {
+		let clients = Clients::default();
+		clients.send("a", "one".into());
+		clients.send("a", "two".into());
+		assert!(!clients.is_connected("a"));
+		let (sender, mut receiver) = unbounded_channel();
+		clients.connect("a", sender);
+		clients.send("a", "three".into());
+		assert!(clients.is_connected("a"));
+		assert_eq!(received(&mut receiver), ["one", "two", "three"]);
+	}
+
+	#[test]
+	fn messages_do_not_pile_up() {
+		let clients = Clients::default();
+		for i in 0..Clients::MAX_WAITING + 5 {
+			clients.send("a", i.to_string().into());
+		}
+		let (sender, mut receiver) = unbounded_channel();
+		clients.connect("a", sender);
+		let received = received(&mut receiver);
+		assert_eq!((received.len(), received[0].as_str()), (Clients::MAX_WAITING, "5"));
+	}
+
+	#[test]
+	fn restarted_clients_do_not_get_old_messages() {
+		let clients = Clients::default();
+		clients.send("a", "old".into());
+		clients.forget("a");
+		clients.send("a", "new".into());
+		let (sender, mut receiver) = unbounded_channel();
+		clients.connect("a", sender);
+		assert_eq!(received(&mut receiver), ["new"]);
+	}
+
+	#[test]
+	fn the_end_of_an_old_connection_does_not_affect_the_new_one() {
+		let clients = Clients::default();
+		let (old, old_receiver) = unbounded_channel();
+		clients.connect("a", old.clone());
+		let (new, mut receiver) = unbounded_channel();
+		clients.connect("a", new);
+		drop(old_receiver);
+		clients.disconnect("a", &old);
+		clients.send("a", "message".into());
+		assert_eq!(received(&mut receiver), ["message"]);
+	}
+
+	#[test]
+	fn messages_for_a_broken_connection_are_kept() {
+		let clients = Clients::default();
+		let (sender, receiver) = unbounded_channel();
+		clients.connect("a", sender);
+		drop(receiver);
+		assert!(!clients.is_connected("a"));
+		clients.send("a", "message".into());
+		let (sender, mut receiver) = unbounded_channel();
+		clients.connect("a", sender);
+		assert_eq!(received(&mut receiver), ["message"]);
+	}
 }

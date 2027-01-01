@@ -7,13 +7,15 @@
 //! half of the time that a frame is shown for, while threads can sleep precisely. Only one frame is in memory at a time.
 
 use crate::animated_pictures::{SIZE, convert};
-use crate::events::outbound::devices::{key_size, send_frame, send_image};
+use crate::encoder_layouts::generate_encoder_image;
+use crate::events::outbound::devices::{Picture, key_size, send_frame, send_image};
 use crate::key_drawing::{Animation, Look};
 use crate::shared::{Context, DEVICES};
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Cursor, Seek};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -120,6 +122,8 @@ struct Slot {
 	player: Option<Player>,
 	/// Changes whenever another animation or none is shown, which ends the thread of the previous one.
 	generation: u64,
+	/// The number of the latest change, so that an older one that took longer to draw does not replace it.
+	change: u64,
 }
 
 impl Slot {
@@ -146,19 +150,31 @@ fn is_supported(context: &Context) -> bool {
 
 /// Shows an image in a slot in place of what it has shown so far. If there is an animation, the image is only shown until its first frame is known.
 pub async fn show(context: Context, image: Option<String>, animation: Option<Animation>) -> Result<()> {
+	static NEXT_CHANGE: AtomicU64 = AtomicU64::new(1);
+	let change = NEXT_CHANGE.fetch_add(1, Ordering::Relaxed);
+	let picture = match image {
+		// Drawing a dial needs the profiles. Whoever has locked them may be waiting for the slot, so this is done before it is locked.
+		Some(image) if context.controller == "Encoder" => Some(Picture::Drawn(generate_encoder_image(&context, &crate::pictures::decode_data_url(&image)?).await?)),
+		image => image.map(Picture::Encoded),
+	};
+
 	let slot_lock = slot(&context);
 	let mut slot = slot_lock.lock().await;
+	if change < slot.change {
+		return Ok(());
+	}
+	slot.change = change;
 
-	let Some(animation) = animation.filter(|_| image.is_some() && is_supported(&context)) else {
+	let Some(animation) = animation.filter(|_| picture.is_some() && is_supported(&context)) else {
 		slot.stop();
-		return send_image(&context, image).await;
+		return send_image(&context, picture).await;
 	};
-	let look = match Look::new(&animation, key_size(&context.device).await) {
+	let look = match Look::new(&animation, key_size(&context.device)) {
 		Ok(look) => look,
 		Err(error) => {
 			slot.stop();
 			log::warn!("Failed to read the look of an animated key: {error}");
-			return send_image(&context, image).await;
+			return send_image(&context, picture).await;
 		}
 	};
 
@@ -167,7 +183,7 @@ pub async fn show(context: Context, image: Option<String>, animation: Option<Ani
 		player.look = look;
 		return match &player.reader {
 			Some(reader) => send_frame(&context, player.look.draw(&reader.frame)).await,
-			None => send_image(&context, image).await,
+			None => send_image(&context, picture).await,
 		};
 	}
 
@@ -188,7 +204,7 @@ pub async fn show(context: Context, image: Option<String>, animation: Option<Ani
 	if let Err(error) = thread {
 		log::warn!("Failed to start an animation: {error}");
 	}
-	send_image(&context, image).await
+	send_image(&context, picture).await
 }
 
 fn play(context: &Context, slot: &Mutex<Slot>, generation: u64, source: &str, send: impl Fn(RgbaImage) -> Result<()>) -> Result<()> {
@@ -261,8 +277,7 @@ pub async fn stop_all(device: Option<&str>) {
 
 /// Stops the animations that are read from files in a directory, which can not be renamed on Windows until they are closed.
 pub async fn close_files(directory: &Path) {
-	// Only keys have animations. The slots of dials must not be locked here, as they need the profiles, which the caller may have locked.
-	for slot in slots(|(_, controller, _)| controller == "Keypad") {
+	for slot in slots(|_| true) {
 		let mut slot = slot.lock().await;
 		if slot.player.as_ref().is_some_and(|player| Path::new(&player.source).starts_with(directory)) {
 			slot.stop();

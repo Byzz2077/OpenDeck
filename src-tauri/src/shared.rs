@@ -475,6 +475,14 @@ pub struct Profile {
 	pub stale: bool,
 }
 
+impl Profile {
+	/// The instances in all slots, including those within multi and toggle actions.
+	pub fn instances(&self) -> impl Iterator<Item = &ActionInstance> {
+		let slots = self.keys.iter().chain(&self.sliders).chain(&self.infobars).flatten();
+		slots.flat_map(|instance| std::iter::once(instance).chain(instance.children.iter().flatten()))
+	}
+}
+
 /// A map of category names to a list of actions in that category.
 pub static CATEGORIES: LazyLock<RwLock<HashMap<String, Category>>> = LazyLock::new(|| {
 	let mut hashmap = HashMap::new();

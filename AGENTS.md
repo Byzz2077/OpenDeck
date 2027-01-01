@@ -134,7 +134,9 @@ Auto-switching: `application_watcher.rs` polls active window every 250ms, trigge
 ### Event Flow Examples
 
 **Button press**: `elgato.rs` → `outbound::keypad::key_down()` → WebSocket → Plugin's `key_down` handler
-**Set image**: Plugin sends `setImage` → `inbound::states::set_image()` → `elgato::update_image()` → Device hardware
+**Set image**: Plugin sends `setImage` → `inbound::states::set_image()` → `update_state` event → window draws key → `update_image` command → `animations::show()` → `outbound::devices::send_image()` → `elgato::show()` or plugin that provides device
+**Dial**: Drawn in `animations::show()` before slot is locked, as drawing locks profiles. Never lock profiles while holding slot.
+**Brightness**: Always `device_sleep::apply_brightness()`, knows whether device is asleep. Never send brightness directly.
 **Overlay**: Optional `overlay` in payload of `setImage` = image drawn on top of picture chosen by user (`image_override`), ignored otherwise. Not saved, plugins resend on `willAppear`.
 **Switch page**: Starter pack sends `switchPage` with offset → `inbound::misc::switch_page()` → `store::pages::neighbour()` → same as `switchProfile`. Page sets saved as `page_sets` in `profiles/<device>.json`, names of profiles irrelevant. Names only used once to take over sets from earlier versions.
 **Property inspector**: User edits in iframe → `sendToPlugin` → Plugin updates → `setSettings` → Profile saved
@@ -158,9 +160,9 @@ Port allocation: `PORT_BASE` (WebSocket), `PORT_BASE + 2` (HTTP static files)
 
 - Dynamic port selection: Tries ports starting at 57116 until both WebSocket and HTTP ports are available
 - Registration: Plugins send `RegisterEvent::RegisterPlugin { uuid }`, property inspectors send `RegisterPropertyInspector`
-- Message queuing: `PLUGIN_QUEUES` buffers messages until plugin connects
-- Separate socket collections: `PLUGIN_SOCKETS` and `PROPERTY_INSPECTOR_SOCKETS` (HashMap of uuid → WebSocket sink)
-- Plugin lifecycle: Socket registered → messages processed → socket removed on disconnect
+- Connections: `PLUGINS` and `PROPERTY_INSPECTORS` in `events/mod.rs` (`Clients`: uuid → open connection, or messages kept until it connects)
+- Kept messages limited per client, dropped when plugin stopped, so replacement never gets old key presses
+- Plugin lifecycle: Registered → kept messages sent → messages processed → forgotten on disconnect
 
 ### File Locations
 

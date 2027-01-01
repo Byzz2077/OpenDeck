@@ -15,4 +15,4 @@ To run some of the tests, add a part of their name, as in `deno task e2e --filte
 Each test starts the app with a temporary home folder, so your own configuration is not touched.
 
 - `harness.ts` starts the app and has everything to control it
-- `plugin/` is the plugin that provides the virtual device and two actions. It only passes messages between the app and the tests.
+- `plugin/` is the plugin that provides the virtual device and three actions. It only passes messages between the app and the tests.

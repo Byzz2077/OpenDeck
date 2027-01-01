@@ -27,14 +27,19 @@ pub async fn set_settings(_app: AppHandle, settings: crate::store::Settings) -> 
 		false => _app.autolaunch().disable(),
 	};
 
-	crate::events::outbound::devices::set_brightness(settings.brightness).await?;
-	crate::device_sleep::update_sleep_timeout_minutes(settings.sleep_timeout_minutes).await?;
-	crate::device_sleep::update_sleep_when_computer_locked(settings.sleep_when_computer_locked).await?;
+	let (timeout, when_locked, assistant) = (settings.sleep_timeout_minutes, settings.sleep_when_computer_locked, settings.assistant);
+	let is_new_brightness = {
+		let mut store = crate::store::SETTINGS_MUT.lock().await;
+		let old = std::mem::replace(&mut store.value, settings);
+		store.save()?;
+		old.brightness != store.value.brightness
+	};
 
-	let assistant = settings.assistant;
-	let mut store = crate::store::SETTINGS_MUT.lock().await;
-	store.value = settings;
-	store.save()?;
+	if is_new_brightness {
+		crate::device_sleep::show_new_brightness().await;
+	}
+	crate::device_sleep::update_sleep_timeout_minutes(timeout).await;
+	crate::device_sleep::update_sleep_when_computer_locked(when_locked).await;
 	if assistant {
 		crate::assistant::start();
 	}

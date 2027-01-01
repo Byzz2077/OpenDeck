@@ -48,13 +48,10 @@ pub async fn title_parameters_did_change(instance: &ActionInstance, state: u16) 
 			event: "titleParametersDidChange",
 			action: instance.action.uuid,
 			context: instance.context.clone(),
-			device: instance.context.device,
+			device: instance.context.device.clone(),
 			payload: TitleParametersDidChangePayload {
 				settings: instance.settings,
-				coordinates: Coordinates {
-					row: instance.context.position / 3,
-					column: instance.context.position % 3,
-				},
+				coordinates: Coordinates::of(&instance.context),
 				state: instance.current_state,
 				title: state.text_override.filter(|s| !s.is_empty()).unwrap_or(state.text),
 				titleParameters: TitleParameters {
