@@ -1,4 +1,5 @@
 use super::Store;
+use super::pages::{self, PageSet};
 
 use crate::shared::{ActionInstance, DEVICES, DeviceInfo, Profile, config_dir, copy_dir, initialise_encoder_layout};
 
@@ -222,6 +223,9 @@ impl ProfileStores {
 #[derive(Serialize, Deserialize)]
 pub struct DeviceConfig {
 	pub selected_profile: String,
+	/// Missing if the profiles were last used with a version that connected pages by their names.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub page_sets: Option<Vec<PageSet>>,
 }
 
 impl super::NotProfile for DeviceConfig {}
@@ -231,10 +235,11 @@ pub struct DeviceStores {
 }
 
 impl DeviceStores {
-	pub fn get_selected_profile(&mut self, device: &str) -> Result<String, anyhow::Error> {
+	fn get_store(&mut self, device: &str) -> Result<&mut Store<DeviceConfig>, anyhow::Error> {
 		if !self.stores.contains_key(device) {
 			let default = DeviceConfig {
 				selected_profile: "Default".to_owned(),
+				page_sets: None,
 			};
 
 			let store = Store::new(device, &config_dir().join("profiles"), default).context(format!("Failed to create store for device config {}", device))?;
@@ -242,8 +247,11 @@ impl DeviceStores {
 
 			self.stores.insert(device.to_owned(), store);
 		}
+		Ok(self.stores.get_mut(device).unwrap())
+	}
 
-		let from_store = &self.stores.get(device).unwrap().value.selected_profile;
+	pub fn get_selected_profile(&mut self, device: &str) -> Result<String, anyhow::Error> {
+		let from_store = &self.get_store(device)?.value.selected_profile;
 		let all = get_device_profiles(device)?;
 		if all.contains(from_store) {
 			Ok(from_store.clone())
@@ -253,19 +261,41 @@ impl DeviceStores {
 	}
 
 	pub fn set_selected_profile(&mut self, device: &str, id: String) -> Result<(), anyhow::Error> {
-		if self.stores.contains_key(device) {
-			let store = self.stores.get_mut(device).unwrap();
-			store.value.selected_profile = id;
-			store.save()?;
-		} else {
-			let default = DeviceConfig { selected_profile: id };
+		let store = self.get_store(device)?;
+		store.value.selected_profile = id;
+		store.save()
+	}
 
-			let store = Store::new(device, &config_dir().join("profiles"), default).context(format!("Failed to create store for device config {}", device))?;
+	/// The profiles of a device that are connected as pages.
+	pub fn get_page_sets(&mut self, device: &str) -> Result<Vec<PageSet>, anyhow::Error> {
+		let profiles: Vec<String> = get_device_profiles(device)?.into_iter().filter(|id| !is_hidden_profile(id)).collect();
+		let store = self.get_store(device)?;
+		if store.value.page_sets.is_none() {
+			store.value.page_sets = Some(pages::from_names(profiles.clone()));
 			store.save()?;
-
-			self.stores.insert(device.to_owned(), store);
 		}
-		Ok(())
+		Ok(pages::clean_up(store.value.page_sets.clone().unwrap_or_default(), |id| profiles.iter().any(|profile| profile == id)))
+	}
+
+	/// Returns what was saved.
+	pub fn set_page_sets(&mut self, device: &str, sets: Vec<PageSet>) -> Result<Vec<PageSet>, anyhow::Error> {
+		self.get_store(device)?.value.page_sets = Some(sets);
+		let sets = self.get_page_sets(device)?;
+		let store = self.get_store(device)?;
+		store.value.page_sets = Some(sets.clone());
+		store.save()?;
+		Ok(sets)
+	}
+
+	/// Keeps a profile in its place after it was renamed.
+	pub fn rename_page(&mut self, device: &str, old_id: &str, new_id: &str) -> Result<(), anyhow::Error> {
+		let store = self.get_store(device)?;
+		for id in store.value.page_sets.iter_mut().flatten().flat_map(|set| &mut set.pages) {
+			if id == old_id {
+				*id = new_id.to_owned();
+			}
+		}
+		store.save()
 	}
 }
 

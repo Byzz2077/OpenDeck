@@ -233,6 +233,21 @@ pub fn resolve_link(device: &str, selected: &str, target: &str) -> Option<String
 	draft.profiles.iter().find(|profile| profile.target == target).map(|profile| profile.id.clone())
 }
 
+/// The profile that a draft changes, if the given one is its copy of it.
+pub fn draft_target(id: &str) -> Option<String> {
+	if !is_hidden_profile(id) {
+		return None;
+	}
+	let store = DRAFTS.lock().unwrap();
+	store
+		.value
+		.drafts
+		.iter()
+		.flat_map(|draft| &draft.profiles)
+		.find(|profile| profile.id == id)
+		.map(|profile| profile.target.clone())
+}
+
 fn device_info(id: &str) -> Result<DeviceInfo> {
 	DEVICES.get(id).map(|device| device.clone()).ok_or_else(|| anyhow!("the device is not connected"))
 }

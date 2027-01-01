@@ -1,3 +1,4 @@
+pub mod pages;
 pub mod profiles;
 mod simplified_profile;
 

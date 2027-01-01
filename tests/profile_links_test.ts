@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import type { ActionInstance } from "../src/lib/ActionInstance.ts";
 import type { Profile } from "../src/lib/Profile.ts";
 import { arrangeGroups, findLinks, type ProfileBranch } from "../src/lib/profileLinks.ts";
-import { groupProfiles } from "../src/lib/profileNames.ts";
+import { displayName, groupProfiles, newPageId, type PageSet, siblingNumber } from "../src/lib/profileNames.ts";
 
 // deno-lint-ignore no-explicit-any
 type Settings = any;
@@ -30,9 +30,9 @@ function make(setup: { [id: string]: Slots | { keys?: Slots; dials?: Slots } }):
 type Tree = { [group: string]: Tree };
 
 /** What the overview shows: the groups that are opened from the first one, and the ones that cannot be. */
-function arrange(setup: Parameters<typeof make>[0]) {
+function arrange(setup: Parameters<typeof make>[0], sets: PageSet[] = []) {
 	const profiles = make(setup);
-	const groups = groupProfiles(Object.keys(profiles)).flatMap((section) => section.groups);
+	const groups = groupProfiles(Object.keys(profiles), sets).flatMap((section) => section.groups);
 	const root = groups.find(({ pages }) => pages[0].id == "Default") ?? groups[0];
 	const { branches, unlinked } = arrangeGroups(root, groups, findLinks(profiles));
 	const simplify = (branches: ProfileBranch[]): Tree => Object.fromEntries(branches.map(({ group, branches }) => [group.name, simplify(branches)]));
@@ -63,10 +63,11 @@ Deno.test("A profile that is opened from several places is shown where it takes 
 });
 
 Deno.test("Pages of one set stay together, whichever of them is linked", () => {
-	const { tree, unlinked, branches } = arrange({ Default: ["Game_Page_2"], Game_Page_1: ["Map"], Game_Page_2: ["Chat"], Chat: [], Map: [] });
+	const setup = { Default: ["Friends"], Shooter: ["Map"], Friends: ["Chat"], Chat: [], Map: [] };
+	const { tree, unlinked, branches } = arrange(setup, [{ name: "Game", pages: ["Shooter", "Friends"] }]);
 	assert.deepEqual(tree, { Game: { Chat: {}, Map: {} } });
 	assert.deepEqual(unlinked, []);
-	assert.equal(branches[0].link.to, "Game_Page_2");
+	assert.equal(branches[0].link.to, "Friends");
 });
 
 Deno.test("Profiles that only lead to linked ones are still not linked", () => {
@@ -125,4 +126,38 @@ Deno.test("Switching the profile of another device is not a link", () => {
 		).length,
 		2,
 	);
+});
+
+Deno.test("Profiles are only connected if the user has done so, and numbered in the order that was chosen", () => {
+	const ids = ["Default", "Steam_Page_1", "Steam_Page_2", "Friends", "Work/Mail"];
+	const describe = (sets: PageSet[]) =>
+		groupProfiles(ids, sets).map(({ folder, groups }) => [
+			folder,
+			...groups.map(({ name, pages }) => `${name}: ${pages.map(({ id, number }) => `${number} ${id}`).join(", ")}`),
+		]);
+	assert.deepEqual(describe([]), [
+		["", "Default: 1 Default", "Friends: 1 Friends", "Steam Page 1: 1 Steam_Page_1", "Steam Page 2: 1 Steam_Page_2"],
+		["Work", "Mail: 1 Work/Mail"],
+	]);
+	assert.deepEqual(describe([{ name: "Steam", pages: ["Friends", "gone", "Work/Mail", "Steam_Page_1"] }]), [
+		["", "Default: 1 Default", "Steam: 1 Friends, 2 Work/Mail, 3 Steam_Page_1", "Steam Page 2: 1 Steam_Page_2"],
+	]);
+});
+
+Deno.test("Links to pages of the same set have their number", () => {
+	const sets = [{ name: "Steam", pages: ["A", "B"] }];
+	assert.equal(siblingNumber("B", "A", sets), 2);
+	assert.equal(siblingNumber("B", "C", sets), undefined);
+	assert.equal(siblingNumber("C", "A", sets), undefined);
+	assert.equal(siblingNumber("B", undefined, sets), undefined);
+	assert.equal(displayName("Work/video_editing"), "Video editing");
+});
+
+Deno.test("New pages get a name that is free and allowed", () => {
+	const create = (name: string, ids: string[], first = "Steam") => newPageId({ name, pages: [{ id: first, name: first, number: 1 }] }, ids);
+	assert.equal(create("Steam", ["Steam"]), "Steam 2");
+	assert.equal(create("Steam", ["Steam", "steam 2", "Steam 3"]), "Steam 4");
+	assert.equal(create("Mail", ["Work/Mail", "Mail 2"], "Work/Mail"), "Work/Mail 2");
+	assert.equal(create("Bücher & Filme", []), "Bucher Filme 2");
+	assert.equal(create("音楽", []), "Page 2");
 });

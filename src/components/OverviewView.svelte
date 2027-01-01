@@ -102,7 +102,7 @@
 						{@const colour = groupColour(colours, group)}
 						<div class="flex flex-row flex-wrap items-center gap-4 p-3 rounded-3xl" style:background={colour.stage}>
 							<span class="pl-2 font-bold text-lg text-neutral-200">{group.name}</span>
-							{#each group.pages as { id, label } (id)}
+							{#each group.pages as { id, name } (id)}
 								<button
 									class="rounded-2xl outline-offset-3"
 									class:outline-solid={current == id}
@@ -110,7 +110,7 @@
 									style:outline-color={colour.accent}
 									on:click={() => (focused = id)}
 									on:dblclick={() => open(id)}
-									aria-label={group.pages.length > 1 ? `${group.name}, ${label}` : group.name}
+									aria-label={group.pages.length > 1 ? `${group.name}, ${name}` : group.name}
 								>
 									<ProfilePreview {device} profile={previews[id]} {cell} />
 								</button>

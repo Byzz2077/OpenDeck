@@ -1,7 +1,9 @@
 use super::Error;
 
-use crate::shared::DEVICES;
-use crate::store::profiles::{PROFILE_STORES, acquire_locks, acquire_locks_mut, get_device_profiles, is_hidden_profile, save_profile_now};
+use crate::assistant::drafts::put_instance;
+use crate::shared::{ActionContext, ActionInstance, CATEGORIES, Context, DEVICES};
+use crate::store::pages::PageSet;
+use crate::store::profiles::{acquire_locks, acquire_locks_mut, get_device_profiles, get_slot_mut, is_hidden_profile, save_profile_now};
 
 use tauri::{AppHandle, Emitter, Manager, command};
 
@@ -110,9 +112,73 @@ pub async fn show_selected_profile(device: &str) -> Result<(), anyhow::Error> {
 }
 
 #[command]
-pub async fn delete_profile(device: String, profile: String) {
-	let mut profile_stores = PROFILE_STORES.write().await;
-	profile_stores.delete_profile(&device, &profile);
+pub async fn delete_profile(device: String, profile: String) -> Result<(), Error> {
+	let mut locks = acquire_locks_mut().await;
+	// Pages were connected by their names before, so they have to be known before one of them is missing.
+	locks.device_stores.get_page_sets(&device)?;
+	locks.profile_stores.delete_profile(&device, &profile);
+	// A new profile with the same name is not a page of the same set.
+	let sets = locks.device_stores.get_page_sets(&device)?;
+	locks.device_stores.set_page_sets(&device, sets)?;
+	Ok(())
+}
+
+#[command]
+pub async fn get_page_sets(device: String) -> Result<Vec<PageSet>, Error> {
+	Ok(acquire_locks_mut().await.device_stores.get_page_sets(&device)?)
+}
+
+#[command]
+pub async fn set_page_sets(device: String, sets: Vec<PageSet>) -> Result<Vec<PageSet>, Error> {
+	Ok(acquire_locks_mut().await.device_stores.set_page_sets(&device, sets)?)
+}
+
+/// Puts actions that open the previous and the next page on the first and last touch point of profiles, unless they are used already.
+#[command]
+pub async fn add_page_buttons(app: AppHandle, device: String, profiles: Vec<String>) -> Result<(), Error> {
+	let Some(info) = DEVICES.get(&device).map(|info| info.clone()) else {
+		return Err(Error::new(format!("device {device} not found")));
+	};
+	if info.touchpoints < 2 {
+		return Ok(());
+	}
+	let first = info.rows * info.columns;
+	let buttons = [
+		(first, "com.amansprojects.starterpack.previouspage"),
+		(first + info.touchpoints - 1, "com.amansprojects.starterpack.nextpage"),
+	];
+
+	let mut locks = acquire_locks_mut().await;
+	for profile in profiles {
+		for (position, uuid) in buttons {
+			let context = Context {
+				device: device.clone(),
+				profile: profile.clone(),
+				controller: "Keypad".to_owned(),
+				position,
+			};
+			if get_slot_mut(&context, &mut locks).await?.is_some() {
+				continue;
+			}
+			let categories = CATEGORIES.read().await;
+			let Some(action) = categories.values().flat_map(|category| &category.actions).find(|action| action.uuid == uuid).cloned() else {
+				continue;
+			};
+			drop(categories);
+			let instance = ActionInstance {
+				states: action.states.clone(),
+				action,
+				context: ActionContext::from_context(context.clone(), 0),
+				current_state: 0,
+				settings: serde_json::Value::Object(serde_json::Map::new()),
+				children: None,
+			};
+			put_instance(&context, Some(instance), &mut locks).await?;
+		}
+	}
+	drop(locks);
+	rerender_images(&app).await?;
+	Ok(())
 }
 
 #[command]
@@ -122,8 +188,10 @@ pub async fn rename_profile(device: String, old_id: String, new_id: String, reta
 		return Err(Error::new(format!("device {device} not found")));
 	}
 
+	locks.device_stores.get_page_sets(&device)?;
 	locks.profile_stores.rename_profile(&DEVICES.get(&device).unwrap(), &old_id, &new_id, retain).await?;
 	if !retain {
+		locks.device_stores.rename_page(&device, &old_id, &new_id)?;
 		crate::assistant::drafts::note_rename(&device, &old_id, &new_id);
 	}
 

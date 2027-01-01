@@ -60,6 +60,26 @@ pub async fn switch_profile(mut event: SwitchProfileEvent) -> Result<(), anyhow:
 	Ok(())
 }
 
+#[derive(Deserialize)]
+pub struct SwitchPageEvent {
+	device: String,
+	/// How many pages further it goes, or back if it is negative.
+	offset: i32,
+}
+
+pub async fn switch_page(event: SwitchPageEvent) -> Result<(), anyhow::Error> {
+	let mut device_stores = crate::store::profiles::DEVICE_STORES.write().await;
+	let selected = device_stores.get_selected_profile(&event.device)?;
+	// A page that a draft is tried in has another ID.
+	let current = crate::assistant::drafts::draft_target(&selected).unwrap_or(selected);
+	let page = crate::store::pages::neighbour(&device_stores.get_page_sets(&event.device)?, &current, event.offset);
+	drop(device_stores);
+	match page {
+		Some(profile) => switch_profile(SwitchProfileEvent { device: event.device, profile }).await,
+		None => Ok(()),
+	}
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DeviceBrightnessEvent {
 	action: String,

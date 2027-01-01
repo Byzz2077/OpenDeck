@@ -12,6 +12,7 @@
 
 	import { t } from "$lib/i18n";
 	import { describeInstance, isSameSlot, keyPanelMode, LOOK_TARGET, parseContext } from "$lib/keyPanel";
+	import { pageSets } from "$lib/pageSets";
 	import { portal } from "$lib/portal";
 	import { copiedItem, inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
 	import { CanvasLock, clearCanvas, renderImage } from "$lib/rendererHelper";
@@ -207,7 +208,7 @@
 		await invoke("trigger_virtual_press", { context });
 	}
 
-	$: touchPointLabel = slot ? describeInstance(slot, context?.profile) : "";
+	$: touchPointLabel = slot ? describeInstance(slot, context?.profile, $pageSets[context?.device ?? ""] ?? [], $t) : "";
 
 	$: accessibleLabel =
 		label + (slot ? ": " + slot.action.name + (state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "") : "");

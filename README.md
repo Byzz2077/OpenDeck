@@ -72,6 +72,8 @@ To edit an action's appearance, right-click on it and select "Edit" from the con
 
 To select another device, or to switch profiles, use the dropdowns in the top right corner. You can organise profiles into folders by prefixing the profile name with the folder name and a forward slash. You can also configure automatically switching to a profile when a specific application's window is active.
 
+A profile can have several pages. Click the plus next to its name to add an empty page or to connect another profile, whatever it is called. Drag the pages to sort them. The actions "Next Page" and "Previous Page" open them on the device. On devices with touch points, such as the Stream Deck Neo, they are added to new pages if the touch points are empty.
+
 To change other options, open Settings. From here, you can also view information about your version of OpenDeck or open the configuration and log directories. To add or remove plugins, visit the Plugins tab.
 
 ### Troubleshooting
