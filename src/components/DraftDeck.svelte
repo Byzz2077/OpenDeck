@@ -8,7 +8,7 @@
 	import { type DraftChange, instanceIn, parseSlot } from "$lib/assistant";
 	import { t } from "$lib/i18n";
 	import { describeInstance, describeSlot } from "$lib/keyPanel";
-	import { pageSets } from "$lib/pageSets";
+	import { profileLists } from "$lib/profileLists";
 
 	/** Shows a profile on the deck, with the keys that a draft changes standing out. */
 	export let device: DeviceInfo;
@@ -27,7 +27,7 @@
 	$: label = (slot: string) => {
 		const instance = instanceIn(profile, slot);
 		const place = describeSlot({ device: device.id, profile: "", ...parseSlot(slot) }, device, $t);
-		return `${place}: ${instance ? describeInstance(instance, name, $pageSets[device.id] ?? [], $t) : $t("assistant.empty")}`;
+		return `${place}: ${instance ? describeInstance(instance, name, $profileLists[device.id] ?? [], $t) : $t("assistant.empty")}`;
 	};
 </script>
 
@@ -75,7 +75,7 @@
 						<span class="block w-full h-full overflow-hidden bg-key rounded-xl"><KeyImage {instance} wide /></span>
 					{:else}
 						<span class="flex justify-center items-center w-full h-full px-1.5 text-xs leading-tight font-semibold bg-deck-touch rounded-xl">
-							<span class="line-clamp-2">{instance ? describeInstance(instance, name, $pageSets[device.id] ?? [], $t) : ""}</span>
+							<span class="line-clamp-2">{instance ? describeInstance(instance, name, $profileLists[device.id] ?? [], $t) : ""}</span>
 						</span>
 					{/if}
 					{#if change && chosen.has(change)}

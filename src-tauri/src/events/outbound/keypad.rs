@@ -95,7 +95,7 @@ pub async fn key_down(device: &str, key: u8) -> Result<(), anyhow::Error> {
 			}
 		}
 
-		mark_profile_stale(device, &mut locks).await?;
+		mark_profile_stale(device, &context.profile, &mut locks);
 	} else if instance.action.uuid == "opendeck.toggleaction" {
 		let children = instance.children.as_ref().unwrap();
 		if children.is_empty() {
@@ -188,7 +188,7 @@ pub async fn key_up(device: &str, key: u8) -> Result<(), anyhow::Error> {
 	};
 
 	let _ = update_state(crate::APP_HANDLE.get().unwrap(), instance.context.clone(), &mut locks).await;
-	mark_profile_stale(device, &mut locks).await?;
+	mark_profile_stale(device, &context.profile, &mut locks);
 
 	Ok(())
 }

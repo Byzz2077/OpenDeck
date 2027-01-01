@@ -13,14 +13,14 @@
 	import { assistant, type Draft, type DraftChange, instanceIn, isOpen, parseSlot } from "$lib/assistant";
 	import { t } from "$lib/i18n";
 	import { actionCategories, describeSlot } from "$lib/keyPanel";
-	import { displayName } from "$lib/profileNames";
+	import { openProfile } from "$lib/openProfiles";
+	import { loadProfiles, otherProfile, profileLists } from "$lib/profileLists";
+	import { hasPage, profileName } from "$lib/profileNames";
 	import { settings } from "$lib/settings";
-	import { profileManager } from "$lib/singletons";
 	import { discoverQuery, selectedDraft, view } from "$lib/view";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { message } from "@tauri-apps/plugin-dialog";
-	import { tick } from "svelte";
 
 	export let devices: { [id: string]: DeviceInfo };
 	export let selectedDevice: string;
@@ -51,8 +51,8 @@
 				? draft.profiles.flatMap(({ target, accepted }) => accepted.map((slot) => ({ target, slot, conflict: false })))
 				: await invoke("get_draft_changes", { id: draft.id });
 		// The target does not exist yet if the draft adds it.
-		const existing: string[] = await invoke("get_profiles", { device: device.id });
-		const ids = draft.profiles.flatMap(({ target, id }) => (existing.includes(target) ? [target, id] : [id]));
+		const existing = await loadProfiles(device.id);
+		const ids = draft.profiles.flatMap(({ target, id }) => (hasPage(target, existing) ? [target, id] : [id]));
 		const contents = Object.fromEntries(
 			await Promise.all(ids.map(async (id) => [id, await invoke<Profile>("get_profile", { device: device.id, id })] as const)),
 		);
@@ -112,20 +112,13 @@
 		}
 	}
 
-	async function openProfile(id: string) {
-		if (draft && selectedDevice != draft.device) {
-			selectedDevice = draft.device;
-			await tick();
-		}
-		await $profileManager?.openProfile(id);
-	}
-
 	/** Shows a normal profile again if the draft is still open on the deck. */
 	async function leave(draft: Draft) {
 		const shown = draft.device == selectedDevice ? draft.profiles.find(({ id }) => id == selectedProfile) : undefined;
 		if (!shown) return;
-		const existing: string[] = await invoke("get_profiles", { device: draft.device });
-		await openProfile(existing.includes(shown.target) ? shown.target : (existing.find((id) => id == "Default") ?? existing[0]));
+		const existing = await loadProfiles(draft.device);
+		const id = hasPage(shown.target, existing) ? shown.target : otherProfile(existing);
+		if (id) await openProfile(draft.device, id);
 	}
 
 	const accept = (draft: Draft) =>
@@ -144,17 +137,17 @@
 		run(async () => {
 			const added = draft.profiles.find((profile) => profile.new && profile.target == selectedProfile);
 			if (added && draft.device == selectedDevice) {
-				const existing: string[] = await invoke("get_profiles", { device: draft.device });
-				const other = existing.find((id) => id == "Default") ?? existing.find((id) => id != added.target);
-				if (other) await openProfile(other);
+				const other = otherProfile(await loadProfiles(draft.device), [added.target]);
+				if (other) await openProfile(draft.device, other);
 			}
 			const kept: number = await invoke("undo_draft", { id: draft.id });
 			if (kept > 0) message($t("assistant.undo.kept", { n: kept }), { title: draft.title, buttons: { ok: $t("dialog.ok") } });
 		});
 
-	const tryOut = (id: string) =>
+	const tryOut = ({ device }: Draft, id: string) =>
 		run(async () => {
-			await openProfile(id);
+			selectedDevice = device;
+			await openProfile(device, id);
 			$view = "deck";
 		});
 
@@ -217,7 +210,7 @@
 							on:click={() => (page = i)}
 							aria-pressed={current.target == target}
 						>
-							{displayName(target)}{added ? ` (${$t("assistant.new")})` : ""}
+							{profileName(target, $profileLists[draft.device])}{added ? ` (${$t("assistant.new")})` : ""}
 						</button>
 					{/each}
 					{#if isOpen(draft) && !current.new}
@@ -310,7 +303,7 @@
 						{chosen.size == 1 ? $t("assistant.accept.one") : $t("assistant.accept", { n: chosen.size })}
 					</button>
 					{#if device && current}
-						<button class="main-button bg-black/35" on:click={() => tryOut(current.id)} disabled={busy}>{$t("assistant.try")}</button>
+						<button class="main-button bg-black/35" on:click={() => tryOut(draft, current.id)} disabled={busy}>{$t("assistant.try")}</button>
 					{/if}
 					<button class="main-button bg-black/35" on:click={() => (asking = true)} disabled={busy}>{$t("assistant.ask")}</button>
 					<button class="main-button bg-black/35" on:click={() => deny(draft)} disabled={busy}>{$t("assistant.deny")}</button>

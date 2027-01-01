@@ -45,6 +45,13 @@
 		}
 	}
 
+	/** Puts an instance in a slot. The profile may have been loaded again or closed while the instance was created. */
+	function put({ profile: id, controller, position }: Context, instance: ActionInstance | null) {
+		if (profile.id != id) return;
+		slotsOf(profile, controller)[position] = instance;
+		profile = profile;
+	}
+
 	function handleDragStart({ dataTransfer }: DragEvent, controller: string, position: number) {
 		if (!dataTransfer) return;
 		dataTransfer.effectAllowed = "move";
@@ -61,26 +68,20 @@
 
 	async function handleDrop({ dataTransfer }: DragEvent, controller: string, position: number) {
 		let context = { device: device.id, profile: profile.id, controller, position };
-		let array = controller == "Encoder" ? profile.sliders : controller == "Infobar" ? profile.infobars : profile.keys;
 		if (dataTransfer?.getData("action")) {
 			let action = JSON.parse(dataTransfer?.getData("action"));
-			if (array[position]) {
-				return;
-			}
+			if (slotsOf(profile, controller)[position]) return;
 			const create: InstanceRequest = () => invoke("create_instance", { context, action });
-			array[position] = await withLatestState(context, create);
-			profile = profile;
+			put(context, await withLatestState(context, create));
 		} else if (dataTransfer?.getData("controller")) {
 			let oldController = dataTransfer?.getData("controller");
-			let oldArray = oldController == "Encoder" ? profile.sliders : oldController == "Infobar" ? profile.infobars : profile.keys;
 			let oldPosition = parseInt(dataTransfer?.getData("position"));
 			const source = { device: device.id, profile: profile.id, controller: oldController, position: oldPosition };
 			const move: InstanceRequest = () => invoke("move_instance", { source, destination: context, retain: false });
 			let response = await withLatestState(context, move);
 			if (response) {
-				array[position] = response;
-				oldArray[oldPosition] = null;
-				profile = profile;
+				put(context, response);
+				put(source, null);
 			}
 		}
 	}
@@ -88,39 +89,30 @@
 	/** Adds an action to a slot, in place of the one it has, and selects it. */
 	export async function addAction(action: Action, destination: Context) {
 		if (!action.controllers.includes(destination.controller)) return;
-		const slots = slotsOf(profile, destination.controller);
-		const replace = slots[destination.position] != null;
+		const replace = slotsOf(profile, destination.controller)[destination.position] != null;
 		if (replace) {
 			// The property inspector of the previous action has to go first, as the new instance has the same context.
-			slots[destination.position] = null;
-			profile = profile;
+			put(destination, null);
 			$inspectedInstance = destination;
 			await tick();
 		}
 		const create: InstanceRequest = () => invoke(replace ? "replace_instance" : "create_instance", { context: destination, action });
 		const created = await withLatestState(destination, create, replace);
-		slots[destination.position] = created;
-		profile = profile;
+		put(destination, created);
 		if (created) $inspectedInstance = created.context;
 	}
 
 	async function handlePaste(item: CopiedItem, destination: Context) {
-		let array = destination.controller == "Encoder" ? profile.sliders : destination.controller == "Infobar" ? profile.infobars : profile.keys;
-
 		if (item.type == "action") {
-			if (array[destination.position]) return;
+			if (slotsOf(profile, destination.controller)[destination.position]) return;
 			const create: InstanceRequest = () => invoke("create_instance", { context: destination, action: item.action });
-			array[destination.position] = await withLatestState(destination, create);
-			profile = profile;
+			put(destination, await withLatestState(destination, create));
 			return;
 		}
 
 		const move: InstanceRequest = () => invoke("move_instance", { source: item.source, destination, retain: true });
 		let response = await withLatestState(destination, move);
-		if (response) {
-			array[destination.position] = response;
-			profile = profile;
-		}
+		if (response) put(destination, response);
 	}
 
 	// The deck grows and shrinks to fit the space it is given.

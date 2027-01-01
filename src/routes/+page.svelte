@@ -2,11 +2,10 @@
 	import type { Action } from "$lib/Action";
 	import type { Context } from "$lib/Context";
 	import type { DeviceInfo } from "$lib/DeviceInfo";
-	import type { Profile } from "$lib/Profile";
 
 	import { initPortBase } from "$lib/ports";
 	import { inspectedParentAction } from "$lib/propertyInspector";
-	import { deviceSelector, profileManager } from "$lib/singletons";
+	import { deviceSelector } from "$lib/singletons";
 
 	import AssistantView from "../components/AssistantView.svelte";
 	import DeviceSelector from "../components/DeviceSelector.svelte";
@@ -19,21 +18,21 @@
 	import ParentActionView from "../components/ParentActionView.svelte";
 	import PluginManager from "../components/PluginManager.svelte";
 	import ProfileHeader from "../components/ProfileHeader.svelte";
-	import ProfileManager from "../components/ProfileManager.svelte";
+	import ProfileBar from "../components/ProfileBar.svelte";
 	import SettingsView from "../components/SettingsView.svelte";
 
 	import { assistant, findDraft } from "$lib/assistant";
 	import { automaticColours, chosenColours, groupColour, type GroupColours } from "$lib/profileColours";
 	import { findProfileIcons } from "$lib/profileIcons";
-	import { profilePreviews } from "$lib/profilePreviews";
+	import { openProfiles } from "$lib/openProfiles";
+	import { profileLists } from "$lib/profileLists";
+	import { groupProfiles } from "$lib/profileNames";
+	import { profilePreviews, updatePreview } from "$lib/profilePreviews";
 	import { type View, view } from "$lib/view";
 	import { t } from "$lib/i18n";
-	import type { ProfileSection } from "$lib/profileNames";
 
 	let devices: { [id: string]: DeviceInfo } = {};
 	let selectedDevice: string;
-	let selectedProfiles: { [id: string]: Profile } = {};
-	let sections: ProfileSection[] = [];
 	let automatic: GroupColours = {};
 
 	let deviceViews: { [id: string]: DeviceView } = {};
@@ -42,12 +41,16 @@
 	$: device = devices[selectedDevice];
 	$: hasDevice = device != undefined;
 
+	$: profile = $openProfiles[selectedDevice];
+	$: if (profile) updatePreview(selectedDevice, profile);
+
+	$: sections = groupProfiles($profileLists[selectedDevice] ?? []);
 	$: groups = sections.flatMap((section) => section.groups);
 	$: icons = findProfileIcons($profilePreviews[selectedDevice]);
 	$: automaticColours(groups, icons).then((names) => (automatic = names));
-	$: opened = findDraft($assistant, selectedProfiles[selectedDevice]?.id);
-	$: colours = { ...automatic, ...$chosenColours[selectedDevice] };
-	$: currentGroup = groups.find(({ pages }) => pages.some(({ id }) => id == (opened?.profile.target ?? selectedProfiles[selectedDevice]?.id)));
+	$: opened = findDraft($assistant, profile?.id);
+	$: colours = { ...automatic, ...chosenColours(groups) };
+	$: currentGroup = groups.find(({ pages }) => pages.some(({ id }) => id == (opened?.profile.target ?? profile?.id)));
 	$: colour = groupColour(colours, currentGroup);
 
 	$: waiting = $assistant.drafts.filter(({ status }) => status == "ready").length;
@@ -85,7 +88,7 @@
 			{/each}
 		</nav>
 		<div class="flex shrink-0 items-center h-12 px-4 bg-neutral-900 rounded-2xl" class:hidden={!hasDevice}>
-			<DeviceSelector bind:devices bind:value={selectedDevice} bind:selectedProfiles bind:this={$deviceSelector} />
+			<DeviceSelector bind:devices bind:value={selectedDevice} bind:this={$deviceSelector} />
 		</div>
 		{#if hasDevice}
 			<JumpTo {device} {sections} />
@@ -99,30 +102,30 @@
 
 	<main class="flex flex-col grow min-h-0 overflow-hidden rounded-[1.75rem] {$view == 'deck' || $view == 'assistant' ? 'stage' : 'bg-neutral-800'}">
 		<PluginManager />
-		{#if $view == "overview" && hasDevice && selectedProfiles[selectedDevice]}
-			<OverviewView {device} {sections} {colours} selected={selectedProfiles[selectedDevice].id} />
+		{#if $view == "overview" && hasDevice && profile}
+			<OverviewView {device} {sections} {colours} selected={profile.id} />
 		{/if}
 
 		{#if $view == "assistant"}
-			<AssistantView {devices} bind:selectedDevice selectedProfile={selectedProfiles[selectedDevice]?.id} />
+			<AssistantView {devices} bind:selectedDevice selectedProfile={profile?.id} />
 		{/if}
 
 		<div class="flex flex-row grow min-h-0 gap-4 p-5 pb-2" class:hidden={$view != "deck" && !($view == "overview" && !hasDevice)}>
 			<div class="flex flex-col grow min-w-0 min-h-0">
-				{#if hasDevice && selectedProfiles[selectedDevice]}
+				{#if hasDevice && profile}
 					{#if opened}
 						<DraftBanner draft={opened.draft} target={opened.profile.target} />
 					{/if}
 					<div class:hidden={$inspectedParentAction}>
-						<ProfileHeader draft={opened?.draft} {device} profile={selectedProfiles[selectedDevice]} {sections} {colours} />
+						<ProfileHeader draft={opened?.draft} {device} {profile} {sections} {colours} />
 					</div>
 					{#if $inspectedParentAction}
-						<ParentActionView bind:profile={selectedProfiles[selectedDevice]} bind:this={parentActionView} />
+						<ParentActionView bind:profile={$openProfiles[selectedDevice]} bind:this={parentActionView} />
 					{/if}
 				{/if}
 				{#each Object.entries(devices) as [id, device] (id)}
-					{#if device && selectedProfiles[id]}
-						<DeviceView bind:device bind:profile={selectedProfiles[id]} bind:selectedDevice bind:this={deviceViews[id]} />
+					{#if device && $openProfiles[id]}
+						<DeviceView bind:device bind:profile={$openProfiles[id]} bind:selectedDevice bind:this={deviceViews[id]} />
 					{/if}
 				{/each}
 				{#if Object.keys(devices).length == 0}
@@ -130,16 +133,14 @@
 				{/if}
 			</div>
 
-			<KeyPanel {device} {devices} bind:profile={selectedProfiles[selectedDevice]} on:add={addAction} />
+			<KeyPanel {device} {devices} bind:profile={$openProfiles[selectedDevice]} on:add={addAction} />
 		</div>
 
-		{#key selectedDevice}
-			{#if hasDevice}
-				<div class:hidden={$view != "deck"}>
-					<ProfileManager bind:device={devices[selectedDevice]} bind:profile={selectedProfiles[selectedDevice]} bind:sections bind:this={$profileManager} />
-				</div>
-			{/if}
-		{/key}
+		{#if hasDevice}
+			<div class:hidden={$view != "deck"}>
+				<ProfileBar {device} {sections} />
+			</div>
+		{/if}
 	</main>
 
 	<div id="popups" class="absolute"></div>

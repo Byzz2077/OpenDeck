@@ -1,26 +1,33 @@
 //! Non-spec OpenDeck-specific protocols are used in this file.
 //! The settings of this action are edited in the app itself, by ProfileSwitchEditor.svelte.
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
-use std::time::Duration;
+use crate::hold;
 
 use openaction::*;
 
 use serde::{Deserialize, Serialize};
-use tokio::task::JoinHandle;
 
-const HOLD_DURATION: Duration = Duration::from_millis(500);
-
-/// Keys that are currently pressed and have a profile to open when held.
-static PRESSED: LazyLock<Mutex<HashMap<InstanceId, JoinHandle<()>>>> =
-	LazyLock::new(Mutex::default);
+/// The profile that is opened until another one is chosen.
+pub const DEFAULT_PROFILE: &str = "Default";
 
 #[derive(Serialize)]
-struct SwitchProfileEvent {
+pub struct SwitchProfileEvent {
 	event: &'static str,
 	device: String,
 	profile: String,
+	/// Shows a warning if the profile does not exist.
+	context: String,
+}
+
+impl SwitchProfileEvent {
+	pub fn new(instance: &Instance, device: &str, profile: &str) -> Self {
+		Self {
+			event: "switchProfile",
+			device: device.to_owned(),
+			profile: profile.to_owned(),
+			context: instance.instance_id.to_string(),
+		}
+	}
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -38,25 +45,11 @@ fn switch_to(
 	instance: &Instance,
 	settings: &SwitchProfileSettings,
 ) -> SwitchProfileEvent {
-	SwitchProfileEvent {
-		event: "switchProfile",
-		device: settings
-			.device
-			.as_deref()
-			.unwrap_or(&instance.device_id)
-			.to_owned(),
-		profile: profile.as_deref().unwrap_or("Default").to_owned(),
-	}
-}
-
-/// Stops waiting for a key to be held. Returns whether it already was.
-fn release(instance: &Instance) -> bool {
-	let Some(timer) = PRESSED.lock().unwrap().remove(&instance.instance_id) else {
-		return false;
-	};
-	let held = timer.is_finished();
-	timer.abort();
-	held
+	SwitchProfileEvent::new(
+		instance,
+		settings.device.as_deref().unwrap_or(&instance.device_id),
+		profile.as_deref().unwrap_or(DEFAULT_PROFILE),
+	)
 }
 
 pub struct SwitchProfileAction;
@@ -70,27 +63,16 @@ impl Action for SwitchProfileAction {
 		instance: &Instance,
 		settings: &Self::Settings,
 	) -> OpenActionResult<()> {
-		release(instance);
-		if settings.hold.is_none() || instance.is_in_multi_action {
-			return Ok(());
-		}
-
-		let event = switch_to(&settings.hold, instance, settings);
-		let timer = tokio::spawn(async move {
-			tokio::time::sleep(HOLD_DURATION).await;
-			if let Err(error) = send_arbitrary_json(event).await {
-				log::error!("Failed to switch profile: {error}");
-			}
-		});
-		PRESSED
-			.lock()
-			.unwrap()
-			.insert(instance.instance_id.clone(), timer);
+		let held = settings.hold.is_some();
+		hold::press(
+			instance,
+			held.then(|| switch_to(&settings.hold, instance, settings)),
+		);
 		Ok(())
 	}
 
 	async fn key_up(&self, instance: &Instance, settings: &Self::Settings) -> OpenActionResult<()> {
-		if release(instance) {
+		if hold::release(instance) {
 			return Ok(());
 		}
 		send_arbitrary_json(switch_to(&settings.profile, instance, settings)).await
@@ -101,8 +83,7 @@ impl Action for SwitchProfileAction {
 		instance: &Instance,
 		_settings: &Self::Settings,
 	) -> OpenActionResult<()> {
-		// The key is not released on this profile if another one is opened while it is pressed.
-		release(instance);
+		hold::release(instance);
 		Ok(())
 	}
 

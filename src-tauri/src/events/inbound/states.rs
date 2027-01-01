@@ -61,7 +61,7 @@ pub async fn set_title(event: ContextAndPayloadEvent<SetTitlePayload>) -> Result
 		}
 		update_state(crate::APP_HANDLE.get().unwrap(), instance.context.clone(), &mut locks).await?;
 	}
-	mark_profile_stale(&event.context.device, &mut locks).await?;
+	mark_profile_stale(&event.context.device, &event.context.profile, &mut locks);
 
 	Ok(())
 }
@@ -96,7 +96,7 @@ pub async fn set_image(mut event: ContextAndPayloadEvent<SetImagePayload>) -> Re
 		update_state(crate::APP_HANDLE.get().unwrap(), instance.context.clone(), &mut locks).await?;
 	}
 
-	mark_profile_stale(&event.context.device, &mut locks).await?;
+	mark_profile_stale(&event.context.device, &event.context.profile, &mut locks);
 	Ok(())
 }
 
@@ -140,7 +140,7 @@ pub async fn set_state(event: ContextAndPayloadEvent<SetStatePayload>) -> Result
 		instance.current_state = event.payload.state;
 		update_state(crate::APP_HANDLE.get().unwrap(), instance.context.clone(), &mut locks).await?;
 	}
-	mark_profile_stale(&event.context.device, &mut locks).await?;
+	mark_profile_stale(&event.context.device, &event.context.profile, &mut locks);
 
 	Ok(())
 }
