@@ -21,8 +21,6 @@
 	"instance_editor.font.size": "크기",
 	"instance_editor.image.hint": "클릭하면 이미지를 선택하고, 오른쪽 클릭하면 기본 이미지로 되돌립니다.",
 	"instance_editor.image.n": "상태 {{n}} 이미지",
-	"instance_editor.image.scale.decrease": "이미지 축소",
-	"instance_editor.image.scale.increase": "이미지 확대",
 	"instance_editor.outline": "두께",
 	"instance_editor.show": "표시",
 	"instance_editor.solid_colour": "단색 사용",

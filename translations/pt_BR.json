@@ -21,8 +21,6 @@
 	"instance_editor.font.size": "Tamanho",
 	"instance_editor.image.hint": "Clique para selecionar uma imagem, ou clique com o botão direito para restaurar a imagem padrão.",
 	"instance_editor.image.n": "Imagem do estado {{n}}",
-	"instance_editor.image.scale.decrease": "Diminuir escala da imagem",
-	"instance_editor.image.scale.increase": "Aumentar escala da imagem",
 	"instance_editor.outline": "Contorno",
 	"instance_editor.show": "Mostrar",
 	"instance_editor.solid_colour": "Usar cor sólida",

@@ -91,7 +91,9 @@ function drawPicture(context: CanvasRenderingContext2D, state: ActionState, imag
 	const imageScale = Math.max(10, state.image_scale || 100) / 100;
 	const xScaled = width * imageScale;
 	const yScaled = height * imageScale;
-	context.drawImage(image, (width - xScaled) / 2, (height - yScaled) / 2, xScaled, yScaled);
+	const x = (width - xScaled) / 2 + (width * state.image_x) / 100;
+	const y = (height - yScaled) / 2 + (height * state.image_y) / 100;
+	context.drawImage(image, x, y, xScaled, yScaled);
 }
 
 function drawText(context: CanvasRenderingContext2D, state: ActionState) {
@@ -133,11 +135,14 @@ function drawText(context: CanvasRenderingContext2D, state: ActionState) {
 
 /** Lets the browser play an animated picture behind a canvas, or removes it. */
 function setBackdrop(canvas: HTMLCanvasElement, state: ActionState | null, source: string = "") {
-	const scale = Math.max(10, state?.image_scale || 100);
+	let scale = Math.max(10, state?.image_scale || 100);
+	// Positions are relative to the space that is left around the picture, which there must be some of to move it.
+	if (Math.abs(scale - 100) < 0.2) scale = 100.2;
+	const position = (offset: number) => `${50 + (offset * 100) / (100 - scale)}%`;
 	Object.assign(canvas.style, {
 		backgroundImage: state ? `url("${source}")` : "",
 		backgroundSize: state ? `${scale}% ${scale}%` : "",
-		backgroundPosition: state ? "center" : "",
+		backgroundPosition: state ? `${position(state.image_x)} ${position(state.image_y)}` : "",
 		backgroundRepeat: state ? "no-repeat" : "",
 		backgroundColor: state && hasBackground(state) ? state.background_colour : "",
 	});
@@ -222,6 +227,8 @@ export async function renderImage(
 					overlay: badge || (state.show && (state.text_override || state.text)) || symbols.length ? overlay.toDataURL() : null,
 					background: state.background_colour,
 					scale: Math.max(10, state.image_scale || 100),
+					x: state.image_x,
+					y: state.image_y,
 					rotation,
 					pressed,
 				}
@@ -231,14 +238,12 @@ export async function renderImage(
 	}
 }
 
+const MIN_PICTURE_SIZE = 288;
+/** Larger than any key, so that pictures are still sharp if only a part of them is shown. */
+const MAX_PICTURE_SIZE = 576;
+
 /** Prepares a picture that does not move to be used for a key. */
 export async function resizeImage(source: string): Promise<string | undefined> {
-	const canvas = document.createElement("canvas");
-	canvas.width = 288;
-	canvas.height = 288;
-	const context = canvas.getContext("2d");
-	if (!context) return;
-
 	const image = document.createElement("img");
 	image.crossOrigin = "anonymous";
 	image.src = source;
@@ -246,6 +251,11 @@ export async function resizeImage(source: string): Promise<string | undefined> {
 		image.onload = resolve;
 		image.onerror = () => reject(new Error("the file is damaged or has an unknown format"));
 	});
+
+	const size = Math.max(MIN_PICTURE_SIZE, Math.min(MAX_PICTURE_SIZE, Math.max(image.width, image.height)));
+	const canvas = createCanvas(size, size);
+	const context = canvas.getContext("2d");
+	if (!context) return;
 
 	let xOffset = 0,
 		yOffset = 0;

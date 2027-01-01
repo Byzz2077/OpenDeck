@@ -3,6 +3,8 @@ export type ActionState = {
 	image_override: string | null;
 	image_overlay?: string;
 	image_scale: number;
+	image_x: number;
+	image_y: number;
 	background_colour: string;
 	name: string;
 	text: string;

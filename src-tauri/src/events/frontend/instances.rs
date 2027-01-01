@@ -89,6 +89,7 @@ fn keep_look(from: &ActionInstance, to: &mut ActionInstance) {
 		if old.image_override.is_some() {
 			state.image_override = old.image_override.clone();
 			state.image_scale = old.image_scale;
+			(state.image_x, state.image_y) = (old.image_x, old.image_y);
 			state.background_colour = old.background_colour.clone();
 		}
 		if old.text_override.as_ref().is_some_and(|text| !text.is_empty()) {
@@ -97,6 +98,8 @@ fn keep_look(from: &ActionInstance, to: &mut ActionInstance) {
 				image_override: state.image_override.clone(),
 				image_overlay: state.image_overlay.clone(),
 				image_scale: state.image_scale,
+				image_x: state.image_x,
+				image_y: state.image_y,
 				background_colour: state.background_colour.clone(),
 				name: state.name.clone(),
 				text: state.text.clone(),
@@ -316,6 +319,7 @@ pub async fn set_animated_picture(app: AppHandle, context: ActionContext, index:
 		return Ok(true);
 	};
 	state.image_override = Some(animation.to_string_lossy().into_owned());
+	(state.image_scale, state.image_x, state.image_y) = (100, 0.0, 0.0);
 	note_user_edit(&(&context).into());
 	save_profile(&context.device, &context.profile, &mut locks).await?;
 	if let Some(instance) = get_instance_mut(&context, &mut locks).await? {

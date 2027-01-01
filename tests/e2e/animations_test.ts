@@ -355,3 +355,60 @@ test(
 		await plays(app, 0);
 	},
 );
+
+test("Pictures can be moved and enlarged", { profiles }, async (app) => {
+	const { deck } = app;
+	await until("the key has an image", () => deck.image(0));
+	await app.selectKey(0);
+	const black = [0, 0, 0];
+	const isColour = async (image: string | null | undefined, x: number, expected: number[]) =>
+		image != null && (await colourAt(app, image, x, 0.5)).every((channel, i) => Math.abs(channel - expected[i]) < 40);
+	const press = (key: string, times: number, shiftKey = true) =>
+		app.script(
+			`const [key, times, shiftKey] = arguments;
+			const frame = document.querySelector("#key-panel-look [role=application]");
+			for (let i = 0; i < times; i++) frame.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true }));`,
+			key,
+			times,
+			shiftKey,
+		);
+	const saved = () => {
+		const { image_scale, image_x, image_y } = app.read(`profiles/${DEVICE}/Default.json`).keys[0].states[0];
+		return [image_scale, image_x, image_y];
+	};
+
+	const halves = await app.script(
+		`const canvas = Object.assign(document.createElement("canvas"), { width: 300, height: 300 });
+		const context = canvas.getContext("2d");
+		context.fillStyle = "#00f";
+		context.fillRect(0, 0, 150, 300);
+		context.fillStyle = "#f00";
+		context.fillRect(150, 0, 150, 300);
+		return canvas.toDataURL().split(",")[1];`,
+	);
+	await choosePicture(app, "halves.png", "image/png", halves);
+	await until("the picture is shown", async () => (await isColour(deck.image(0), 0.2, [0, 0, 255])) && isColour(deck.image(0), 0.8, [255, 0, 0]));
+	await press("ArrowRight", 2);
+	await until("the picture has moved", async () => (await isColour(deck.image(0), 0.1, black)) && isColour(deck.image(0), 0.6, [0, 0, 255]));
+	await until("the position is saved", () => String(saved()) == "100,20,0");
+
+	// The middle of the key stays where it is, and what is left of the picture goes out of it.
+	await press("+", 6, false);
+	await until("the picture is larger", async () => (await isColour(deck.image(0), 0.05, [0, 0, 255])) && isColour(deck.image(0), 0.95, [255, 0, 0]));
+
+	// Another picture starts in the middle.
+	await choosePicture(app, "blinking.gif", "image/gif", blinking(100));
+	await plays(app, 0);
+	await until("the position is reset", () => String(saved()) == "100,0,0");
+	await press("ArrowRight", 3);
+	await until("the animation has moved", async () => {
+		for (const frame of await plays(app, 0)) if (!(await isColour(frame, 0.15, black)) || (await isColour(frame, 0.5, black))) return false;
+		return true;
+	});
+
+	await app.click("Reset");
+	await until("the animation is back", async () => {
+		for (const frame of await plays(app, 0)) if (await isColour(frame, 0.15, black)) return false;
+		return true;
+	});
+});

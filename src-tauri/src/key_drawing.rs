@@ -19,6 +19,9 @@ pub struct Animation {
 	background: String,
 	/// Size of the picture in percent.
 	scale: f32,
+	/// How far it is moved from the centre, in percent of the size of the key.
+	x: f32,
+	y: f32,
 	/// Clockwise rotation of the picture in degrees. The overlay is already rotated.
 	rotation: u16,
 	pressed: bool,
@@ -33,7 +36,17 @@ pub struct Look {
 	overlay: Option<RgbaImage>,
 	background: Rgba<u8>,
 	scale: f32,
+	x: f32,
+	y: f32,
 	rotation: u16,
+}
+
+/// The part of a frame that is drawn, and where it is drawn on the key.
+struct Span {
+	from: u32,
+	taken: u32,
+	start: u32,
+	length: u32,
 }
 
 impl Look {
@@ -52,29 +65,45 @@ impl Look {
 			overlay,
 			background: parse_colour(&animation.background),
 			scale: animation.scale / 100.0,
+			x: animation.x / 100.0,
+			y: animation.y / 100.0,
 			rotation: animation.rotation,
+		})
+	}
+
+	/// Which part of a frame can be seen in one direction, or nothing if the picture is moved out of the key.
+	fn visible(&self, offset: f32, frame: u32) -> Option<Span> {
+		let used = self.used as f32;
+		let size = used * self.scale;
+		let first = (used - size) / 2.0 + used * offset;
+		let (start, end) = (first.max(0.0), (first + size).min(used));
+		if end - start < 0.5 {
+			return None;
+		}
+		let from = (((start - first) / size * frame as f32).round() as u32).min(frame - 1);
+		let taken = (((end - start) / size * frame as f32).round() as u32).clamp(1, frame - from);
+		let position = (start.round() as u32).min(self.used - 1);
+		Some(Span {
+			from,
+			taken,
+			start: position,
+			length: (end.round() as u32).saturating_sub(position).max(1),
 		})
 	}
 
 	pub fn draw(&self, frame: &RgbaImage) -> RgbaImage {
 		let mut key = RgbaImage::from_pixel(self.used, self.used, self.background);
-		let picture = if self.scale > 1.0 {
-			// Only the part that can be seen is enlarged.
-			let visible = ((frame.width() as f32 / self.scale).round() as u32).clamp(1, frame.width());
-			let offset = (frame.width() - visible) / 2;
-			resize(&imageops::crop_imm(frame, offset, offset, visible, visible).to_image(), self.used, self.used)
-		} else {
-			let scaled = ((self.used as f32 * self.scale).round() as u32).max(1);
-			resize(frame, scaled, scaled)
+		if let (Some(across), Some(down)) = (self.visible(self.x, frame.width()), self.visible(self.y, frame.height())) {
+			// Only the part that can be seen is resized.
+			let part = imageops::crop_imm(frame, across.from, down.from, across.taken, down.taken).to_image();
+			imageops::overlay(&mut key, &resize(&part, across.length, down.length), across.start.into(), down.start.into());
+		}
+		let mut key = match self.rotation {
+			90 => imageops::rotate90(&key),
+			180 => imageops::rotate180(&key),
+			270 => imageops::rotate270(&key),
+			_ => key,
 		};
-		let picture = match self.rotation {
-			90 => imageops::rotate90(&picture),
-			180 => imageops::rotate180(&picture),
-			270 => imageops::rotate270(&picture),
-			_ => picture,
-		};
-		let offset = (self.used - picture.width()) as i64 / 2;
-		imageops::overlay(&mut key, &picture, offset, offset);
 		if let Some(overlay) = &self.overlay {
 			imageops::overlay(&mut key, overlay, 0, 0);
 		}
@@ -113,6 +142,8 @@ mod tests {
 			overlay: None,
 			background: "#000000".to_owned(),
 			scale: 100.0,
+			x: 0.0,
+			y: 0.0,
 			rotation: 0,
 			pressed: false,
 		}
@@ -154,6 +185,46 @@ mod tests {
 
 			let pressed = Animation { pressed: true, ..look(size) };
 			check(size, pressed, &[(0.05, 0.5, BLACK), (0.95, 0.5, BLACK), (0.15, 0.5, BLUE), (0.85, 0.5, RED), (0.5, 0.05, BLACK)]);
+		}
+	}
+
+	#[test]
+	fn pictures_can_be_moved() {
+		for size in SIZES {
+			let green = "#00FF00".to_owned();
+			let right = Animation {
+				x: 25.0,
+				background: green.clone(),
+				..look(size)
+			};
+			check(size, right.clone(), &[(0.1, 0.5, GREEN), (0.5, 0.5, BLUE), (0.9, 0.5, RED)]);
+			// It is moved before it is rotated, in the same way as in the window.
+			check(size, Animation { rotation: 90, ..right }, &[(0.5, 0.1, GREEN), (0.5, 0.5, BLUE), (0.5, 0.9, RED)]);
+
+			// Only the right half can be seen.
+			let enlarged = Animation {
+				scale: 200.0,
+				x: -50.0,
+				y: 50.0,
+				..look(size)
+			};
+			check(size, enlarged, &[(0.05, 0.05, RED), (0.5, 0.5, RED), (0.95, 0.95, RED)]);
+
+			let small = Animation {
+				scale: 50.0,
+				x: 25.0,
+				y: -25.0,
+				background: green.clone(),
+				..look(size)
+			};
+			check(size, small, &[(0.25, 0.25, GREEN), (0.6, 0.25, BLUE), (0.9, 0.25, RED), (0.75, 0.75, GREEN)]);
+
+			let gone = Animation {
+				x: 200.0,
+				background: green,
+				..look(size)
+			};
+			check(size, gone, &[(0.1, 0.5, GREEN), (0.9, 0.5, GREEN)]);
 		}
 	}
 

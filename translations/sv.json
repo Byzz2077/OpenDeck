@@ -21,8 +21,6 @@
 	"instance_editor.font.size": "Storlek",
 	"instance_editor.image.hint": "Klicka för att välja en bild, eller högerklicka för att återställa standardbilden.",
 	"instance_editor.image.n": "Bild för tillstånd {{n}}",
-	"instance_editor.image.scale.decrease": "Minska bildskalan",
-	"instance_editor.image.scale.increase": "Öka bildskalan",
 	"instance_editor.outline": "Kontur",
 	"instance_editor.show": "Visa",
 	"instance_editor.solid_colour": "Använd enfärgad",

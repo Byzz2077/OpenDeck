@@ -21,8 +21,6 @@
 	"instance_editor.font.size": "Розмір",
 	"instance_editor.image.hint": "Натисніть, щоб вибрати зображення, або клацніть правою кнопкою миші для скидання до стандартного зображення.",
 	"instance_editor.image.n": "Зображення стану {{n}}",
-	"instance_editor.image.scale.decrease": "Зменшити масштаб зображення",
-	"instance_editor.image.scale.increase": "Збільшити масштаб зображення",
 	"instance_editor.outline": "Обведення",
 	"instance_editor.show": "Показати",
 	"instance_editor.solid_colour": "Використати суцільний колір",

@@ -344,7 +344,7 @@ mod tests {
 			position: 0,
 		};
 		let source = format!("data:image/gif;base64,{}", base64::engine::general_purpose::STANDARD.encode(gif(8, 8, &[(RED, 30), (BLUE, 30)])));
-		let description = serde_json::json!({ "source": source, "overlay": null, "background": "#000000", "scale": 100, "rotation": 0, "pressed": false });
+		let description = serde_json::json!({ "source": source, "overlay": null, "background": "#000000", "scale": 100, "x": 0.0, "y": 0.0, "rotation": 0, "pressed": false });
 		let look = Look::new(&serde_json::from_value(description).unwrap(), 96).unwrap();
 		let slot = Arc::new(Mutex::new(Slot::default()));
 		slot.blocking_lock().player = Some(Player {

@@ -139,7 +139,12 @@ pub struct ActionState {
 	pub image_overlay: Option<String>,
 	// Note: this is not a real manifest property; it is only used internally.
 	#[serde(alias = "ImageScale")]
-	pub image_scale: u8,
+	pub image_scale: u16,
+	/// How far the picture is moved from the centre, in percent of the size of the key.
+	// Note: this is not a real manifest property; it is only used internally.
+	pub image_x: f32,
+	// Note: this is not a real manifest property; it is only used internally.
+	pub image_y: f32,
 	// Note: this is not a real manifest property; it is only used internally.
 	#[serde(alias = "BackgroundColour")]
 	pub background_colour: String,
@@ -179,6 +184,8 @@ impl Default for ActionState {
 			image_override: None,
 			image_overlay: None,
 			image_scale: 100,
+			image_x: 0.0,
+			image_y: 0.0,
 			background_colour: "#000000".to_owned(),
 			name: String::new(),
 			text: String::new(),
