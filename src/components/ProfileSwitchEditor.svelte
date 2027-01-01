@@ -9,12 +9,13 @@
 	import { t } from "$lib/i18n";
 	import { parseContext } from "$lib/keyPanel";
 	import { loadProfiles, profileLists } from "$lib/profileLists";
+	import { PREVIOUS_PAGE, PROFILE_SWITCH } from "$lib/profileLinks";
 	import { findPage, groupProfiles, profileName } from "$lib/profileNames";
 	import { loadPreviews, profilePreviews } from "$lib/profilePreviews";
 
 	import { invoke } from "@tauri-apps/api/core";
 
-	/** An instance of the "Switch Profile" action of the starter pack. */
+	/** An instance of an action of the starter pack that opens profiles or pages. */
 	export let instance: ActionInstance;
 	export let device: DeviceInfo;
 	export let devices: { [id: string]: DeviceInfo };
@@ -22,11 +23,15 @@
 	type Settings = { device?: string; profile?: string; hold?: string; anticlockwise?: string; clockwise?: string };
 	type Gesture = Exclude<keyof Settings, "device">;
 
-	// The action opens this profile until another one is chosen.
 	const DEFAULT_PROFILE = "Default";
 
 	let settings: Settings;
 	$: settings = instance.settings ?? {};
+	// Which page is opened does not have to be chosen, only what else can be done.
+	$: isPageButton = instance.action.uuid != PROFILE_SWITCH;
+	$: heldByDefault = instance.action.uuid == PREVIOUS_PAGE ? DEFAULT_PROFILE : undefined;
+	// What is opened until something else is chosen. Nothing is opened if the user has emptied it.
+	$: opened = { profile: DEFAULT_PROFILE, anticlockwise: DEFAULT_PROFILE, clockwise: DEFAULT_PROFILE, hold: heldByDefault, ...settings } satisfies Settings;
 	$: ({ context, index } = parseContext(instance.context));
 
 	$: targetId = settings.device ?? device.id;
@@ -51,23 +56,25 @@
 	let open: Gesture | null = null;
 	$: start(instance.context);
 	function start(_: string) {
-		open = instance.settings?.profile ? null : "profile";
+		open = isPageButton || instance.settings?.profile ? null : "profile";
 	}
 
 	function toggle(gesture: Gesture) {
 		open = open == gesture ? null : gesture;
 	}
 
-	$: gestures =
-		context.controller == "Encoder"
+	// Steps of a multi action are only ever tapped.
+	$: holdable = context.controller == "Keypad" && index == 0;
+	$: hold = (holdable && (opened.hold || open == "hold") ? [["hold", $t("profile_switch.hold")]] : []) as [Gesture, string][];
+	$: gestures = isPageButton
+		? hold
+		: context.controller == "Encoder"
 			? ([
 					["profile", $t("profile_switch.press")],
 					["anticlockwise", $t("profile_switch.anticlockwise")],
 					["clockwise", $t("profile_switch.clockwise")],
 				] satisfies [Gesture, string][])
-			: ([["profile", $t("profile_switch.tap")], ...(settings.hold || open == "hold" ? [["hold", $t("profile_switch.hold")]] : [])] as [Gesture, string][]);
-	// Steps of a multi action are only ever tapped.
-	$: canHold = context.controller == "Keypad" && index == 0 && !settings.hold && open != "hold";
+			: ([["profile", $t("profile_switch.tap")], ...hold] as [Gesture, string][]);
 
 	async function save(changes: Settings) {
 		// Changed in place, as the deck keeps its own, newer copy of how the key looks.
@@ -88,7 +95,7 @@
 </script>
 
 <div class="flex flex-col gap-2.5 text-neutral-200">
-	{#if Object.keys(devices).length > 1 || !target}
+	{#if !isPageButton && (Object.keys(devices).length > 1 || !target)}
 		<label class="flex flex-col gap-2 pb-1.5 text-neutral-400">
 			{$t("profile_switch.device")}
 			<span class="select-wrapper">
@@ -109,7 +116,7 @@
 	{/if}
 
 	{#each gestures as [gesture, label] (gesture)}
-		{@const wanted = settings[gesture] ?? (gesture == "hold" ? undefined : DEFAULT_PROFILE)}
+		{@const wanted = opened[gesture]}
 		{@const chosen = wanted && (profiles.includes(wanted) ? wanted : findPage(wanted, list))}
 		<div class="bg-neutral-700 rounded-2xl">
 			<button class="flex flex-row items-center gap-3 w-full p-2.5 pr-4 text-left" on:click={() => toggle(gesture)} aria-expanded={open == gesture}>
@@ -141,9 +148,12 @@
 						</button>
 					{/each}
 				</div>
-				{#if gesture == "hold" && settings.hold}
+				{#if gesture == "hold" && opened.hold}
 					<div class="px-2 pb-2">
-						<button class="w-full h-10 font-medium bg-neutral-600 hover:bg-neutral-500 transition-colors rounded-xl" on:click={() => choose("hold", undefined)}>
+						<button
+							class="w-full h-10 font-medium bg-neutral-600 hover:bg-neutral-500 transition-colors rounded-xl"
+							on:click={() => choose("hold", heldByDefault && "")}
+						>
 							{$t("profile_switch.hold.remove")}
 						</button>
 					</div>
@@ -152,7 +162,7 @@
 		</div>
 	{/each}
 
-	{#if canHold}
+	{#if holdable && !hold.length}
 		<button
 			class="h-12 font-medium text-neutral-300 border-2 border-dashed border-neutral-600 hover:border-neutral-500 transition-colors rounded-2xl"
 			on:click={() => toggle("hold")}

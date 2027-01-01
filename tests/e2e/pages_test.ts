@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { type App, DEVICE, ECHO, MULTI_ACTION, savedInstance, STARTER_PACK, SWITCH_PROFILE, test, until } from "./harness.ts";
+import { type App, DEVICE, ECHO, MULTI_ACTION, savedInstance, sleep, STARTER_PACK, SWITCH_PROFILE, test, until } from "./harness.ts";
 
 const echo = { 0: savedInstance("Keypad.0", ECHO) };
 const open = (position: number, profile: string, title: string | null = null) => savedInstance(`Keypad.${position}`, SWITCH_PROFILE, { profile }, title);
@@ -45,6 +45,13 @@ async function follow(app: App, position: number, id: string) {
 		app.deck.events.slice(before).some(({ event, context }) => event == "willAppear" && context?.startsWith(`${DEVICE}.${id}.`)),
 	);
 }
+
+/** Waits until applications open the given profiles, which are saved after everything else. */
+const applicationsOpen = (app: App, profiles: unknown) =>
+	until("the profiles of applications are saved", () => {
+		assert.deepEqual(app.read("applications.json"), profiles);
+		return true;
+	});
 
 const moveWithArrow = (app: App, label: string, key: string) =>
 	until(`${label} is shown`, () =>
@@ -159,7 +166,7 @@ test("Keys still open the right page after profiles were renamed and pages were 
 
 	// What opened the profile still opens its first page, and what opened a certain page still opens that one.
 	assert.deepEqual([target(app, "Default", 0), target(app, "Default", 1), key(app, "Default", 2).children[0].settings.profile], ["GIFs 3", "GIFs 3", "GIFs 3"]);
-	assert.deepEqual(app.read("applications.json"), { game: { [DEVICE]: "GIFs 3" }, other: { [DEVICE]: "GIFs 3" } });
+	await applicationsOpen(app, { game: { [DEVICE]: "GIFs 3" }, other: { [DEVICE]: "GIFs 3" } });
 	// The touch points are not for certain pages any more, so that they follow every order.
 	for (const id of ids) assert.deepEqual([action(app, id, 8), action(app, id, 9)], [`${STARTER_PACK}.previouspage`, `${STARTER_PACK}.nextpage`]);
 
@@ -190,7 +197,7 @@ test("Keys still open the right page after profiles were renamed and pages were 
 	assert.equal(target(app, "Default", 0), "GIFs 1");
 	await follow(app, 8, "GIFs 4");
 	await follow(app, 9, "GIFs 1");
-	assert.deepEqual(app.read("applications.json"), { game: { [DEVICE]: "GIFs 1" }, other: { [DEVICE]: "GIFs 1" } });
+	await applicationsOpen(app, { game: { [DEVICE]: "GIFs 1" }, other: { [DEVICE]: "GIFs 1" } });
 });
 
 test(
@@ -214,7 +221,7 @@ test(
 		await app.click("Delete? Delete: Music");
 		await until("the profile is deleted", () => !files(app).includes("Music.json"));
 		await until("its key is marked as well", async () => (await marked()).join() == "1,2");
-		assert.deepEqual(app.read("applications.json"), {});
+		await applicationsOpen(app, {});
 
 		await until("the key has an image", () => deck.image(1));
 		const image = deck.image(1);
@@ -282,15 +289,74 @@ test(
 		profiles: {
 			...gifs.profiles,
 			"GIFs 1": { ...echo, 8: open(8, "GIFs 4", "Cats"), 9: open(9, "GIFs 3") },
-			"GIFs 2": { ...echo, 8: { ...open(8, "GIFs 1"), settings: { profile: "GIFs 1", hold: "Default" } }, 9: open(9, "GIFs 3") },
+			"GIFs 2": { ...echo, 8: { ...open(8, "GIFs 1"), settings: { profile: "GIFs 1", hold: "Audio" } }, 9: open(9, "GIFs 3") },
+			Audio: echo,
 		},
 	},
 	async (app) => {
 		await show(app, "GIFs", "GIFs 1");
 		await moveWithArrow(app, "Page 4", "ArrowLeft");
 		await until("the order is saved", () => pages(app)?.[2] == "GIFs 4");
-		assert.deepEqual([target(app, "GIFs 1", 8), target(app, "GIFs 1", 9), target(app, "GIFs 2", 8)], ["GIFs 4", "GIFs 3", "GIFs 1"]);
+		assert.deepEqual([target(app, "GIFs 1", 8), target(app, "GIFs 1", 9)], ["GIFs 4", "GIFs 3"]);
 		assert.equal(action(app, "GIFs 2", 9), `${STARTER_PACK}.nextpage`);
+		// What is opened when it is held does not keep it from following the order.
+		assert.equal(action(app, "GIFs 2", 8), `${STARTER_PACK}.previouspage`);
+		assert.deepEqual(key(app, "GIFs 2", 8).settings, { hold: "Audio" });
+		await app.click("Add a page");
+		await until("the new page has buttons", () => action(app, "GIFs 5", 9));
+		assert.deepEqual(key(app, "GIFs 5", 8).settings, { hold: "Audio" });
+	},
+);
+
+const selectTouchPoint = (app: App, number: number) =>
+	until(`touch point ${number} is selected`, () =>
+		app.script(
+			`const [number] = arguments;
+			[...document.querySelectorAll("[role=gridcell]")].find((key) => key.getAttribute("aria-label").includes("ouch point " + number))?.click();
+			return document.querySelector("#key-panel-look")?.innerText.includes("ouch point " + number);`,
+			number,
+		),
+	);
+
+const buttons = { 8: savedInstance("Keypad.8", `${STARTER_PACK}.previouspage`), 9: savedInstance("Keypad.9", `${STARTER_PACK}.nextpage`) };
+
+test(
+	"Buttons for pages open another profile when they are held",
+	{ ...gifs, profiles: { Default: echo, Audio: echo, ...Object.fromEntries(ids.map((id) => [id, { ...echo, ...buttons }])) } },
+	async (app) => {
+		const { deck } = app;
+		/** Holds a key, and lets go of it on the page that it opens. */
+		const hold = async (position: number, id: string) => {
+			deck.keyDown(position);
+			await until(`${id} is open`, () => selected(app) == id);
+			deck.keyUp(position);
+			await sleep(500);
+			assert.equal(selected(app), id);
+		};
+		await show(app, "GIFs", "GIFs 1");
+		await follow(app, 9, "GIFs 2");
+		await follow(app, 9, "GIFs 3");
+		await hold(8, "Default");
+
+		// The next page is opened however long the key is pressed, until something else is chosen.
+		await show(app, "GIFs", "GIFs 1", "nav button");
+		await deck.press(9, 900);
+		await until("the next page is open", () => selected(app) == "GIFs 2");
+		await show(app, "Page 1", "GIFs 1");
+		await selectTouchPoint(app, 2);
+		await app.click("Do something else when held");
+		await app.click("Audio", "[role=group][aria-label=Hold] button");
+		await until("it is saved", () => key(app, "GIFs 1", 9).settings.hold == "Audio");
+		await hold(9, "Audio");
+
+		// What is done by default can be turned off.
+		await show(app, "GIFs", "GIFs 1", "nav button");
+		await selectTouchPoint(app, 1);
+		await app.click("Hold");
+		await app.click("Do nothing when held");
+		await until("it is saved", () => key(app, "GIFs 1", 8).settings.hold === "");
+		await deck.press(8, 900);
+		await until("the previous page is open", () => selected(app) == "GIFs 4");
 	},
 );
 

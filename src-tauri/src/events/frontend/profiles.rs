@@ -6,6 +6,7 @@ use crate::store::pages::{self, Page, PagedProfile, Profiles};
 use crate::store::profiles::{LocksMut, acquire_locks, acquire_locks_mut, get_device_profiles, get_slot_mut, save_profile, save_stale_profiles};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, command};
 
 #[command]
@@ -344,15 +345,28 @@ fn touch_point(device: &DeviceInfo, profile: &str, position: u8) -> Context {
 
 /// Lets pages that were just connected be opened on the device right away, if their touch points are not used for something else.
 async fn add_page_buttons(device: &DeviceInfo, before: &Profiles, after: &Profiles, locks: &mut LocksMut<'_>) -> Result<(), anyhow::Error> {
-	for page in after.0.iter().filter(|profile| profile.pages.len() > 1).flat_map(|profile| &profile.pages) {
-		if before.containing(&page.id).is_some_and(|profile| profile.pages.len() > 1) {
-			// If its touch points are empty, the user has cleared them.
-			continue;
-		}
-		for (position, action, _) in page_buttons(device) {
-			let context = touch_point(device, &page.id, position);
-			if get_slot_mut(&context, locks).await?.is_none() {
-				put_action(&context, action, locks).await?;
+	for profile in after.0.iter().filter(|profile| profile.pages.len() > 1) {
+		for page in &profile.pages {
+			if before.containing(&page.id).is_some_and(|profile| profile.pages.len() > 1) {
+				// If its touch points are empty, the user has cleared them.
+				continue;
+			}
+			for (position, action, _) in page_buttons(device) {
+				let context = touch_point(device, &page.id, position);
+				if get_slot_mut(&context, locks).await?.is_some() {
+					continue;
+				}
+				// They do the same as on the other pages, also when they are held.
+				let mut settings = json!({});
+				for other in profile.pages.iter().filter(|other| other.id != page.id) {
+					if let Some(instance) = get_slot_mut(&touch_point(device, &other.id, position), locks).await?
+						&& instance.action.uuid == action
+					{
+						settings = instance.settings.clone();
+						break;
+					}
+				}
+				put_action(&context, action, settings, locks).await?;
 			}
 		}
 	}
@@ -360,7 +374,7 @@ async fn add_page_buttons(device: &DeviceInfo, before: &Profiles, after: &Profil
 }
 
 /// Replaces touch points that open the page before or after their own with the actions for that, as they would open the wrong one
-/// once the pages are in another order. Those with a picture or title are for one certain page.
+/// once the pages are in another order. What they open when held stays. Those with a picture or title are for one certain page.
 async fn replace_page_links(device: &DeviceInfo, before: &Profiles, after: &Profiles, locks: &mut LocksMut<'_>) -> Result<(), anyhow::Error> {
 	for profile in before.0.iter().filter(|profile| profile.pages.len() > 1) {
 		for page in &profile.pages {
@@ -369,12 +383,11 @@ async fn replace_page_links(device: &DeviceInfo, before: &Profiles, after: &Prof
 			}
 			for (position, action, offset) in page_buttons(device) {
 				let context = touch_point(device, &page.id, position);
-				let is_link = get_slot_mut(&context, locks)
-					.await?
-					.as_ref()
-					.is_some_and(|instance| plain_link(instance).is_some_and(|target| before.neighbour(&page.id, offset) == Some(target)));
-				if is_link {
-					put_action(&context, action, locks).await?;
+				let Some(instance) = get_slot_mut(&context, locks).await? else { continue };
+				if plain_link(instance).is_some_and(|target| before.neighbour(&page.id, offset) == Some(target)) {
+					let hold = instance.settings.get("hold").filter(|hold| !hold.is_null());
+					let settings = hold.map_or_else(|| json!({}), |hold| json!({ "hold": hold }));
+					put_action(&context, action, settings, locks).await?;
 				}
 			}
 		}
@@ -382,21 +395,21 @@ async fn replace_page_links(device: &DeviceInfo, before: &Profiles, after: &Prof
 	Ok(())
 }
 
-/// The profile that an instance opens, if that is all it does and the user has not changed how it looks.
+/// The profile that a key opens when tapped, if the user has not changed how it looks. It can open another one when held.
 fn plain_link(instance: &ActionInstance) -> Option<&str> {
 	let has_look = instance
 		.states
 		.iter()
 		.any(|state| state.image_override.is_some() || state.text_override.as_ref().is_some_and(|text| !text.is_empty()));
-	let has_more = instance.settings.as_object()?.iter().any(|(key, value)| key != "profile" && !value.is_null());
+	let has_more = instance.settings.as_object()?.iter().any(|(key, value)| key != "profile" && key != "hold" && !value.is_null());
 	if instance.action.uuid != SWITCH_PROFILE || has_look || has_more {
 		return None;
 	}
 	instance.settings.get("profile")?.as_str()
 }
 
-/// Puts an action without any settings in a slot, if it is installed.
-async fn put_action(context: &Context, uuid: &str, locks: &mut LocksMut<'_>) -> Result<(), anyhow::Error> {
+/// Puts an action in a slot, if it is installed.
+async fn put_action(context: &Context, uuid: &str, settings: Value, locks: &mut LocksMut<'_>) -> Result<(), anyhow::Error> {
 	let action = {
 		let categories = CATEGORIES.read().await;
 		categories.values().flat_map(|category| &category.actions).find(|action| action.uuid == uuid).cloned()
@@ -407,7 +420,7 @@ async fn put_action(context: &Context, uuid: &str, locks: &mut LocksMut<'_>) -> 
 		action,
 		context: ActionContext::from_context(context.clone(), 0),
 		current_state: 0,
-		settings: serde_json::json!({}),
+		settings,
 		children: None,
 	};
 	put_instance(context, Some(instance), locks).await

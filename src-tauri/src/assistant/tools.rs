@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 const MULTI_ACTION: &str = "opendeck.multiaction";
 const TOGGLE_ACTION: &str = "opendeck.toggleaction";
 const SWITCH_PROFILE: &str = "com.amansprojects.starterpack.switchprofile";
+const PREVIOUS_PAGE: &str = "com.amansprojects.starterpack.previouspage";
+const NEXT_PAGE: &str = "com.amansprojects.starterpack.nextpage";
 const RUN_COMMAND: &str = "com.amansprojects.starterpack.runcommand";
 
 const CATALOGUE_URL: &str = "https://openactionapi.github.io/plugins/catalogue.json";
@@ -499,6 +501,10 @@ async fn get_action(uuid: &str) -> Result<Value> {
 		SWITCH_PROFILE => {
 			description["settings"] = json!({ "profile": "profile to open", "hold": "optional: profile to open when the key is held", "device": "optional: ID of another device" });
 		}
+		PREVIOUS_PAGE => {
+			description["settings"] = json!({ "hold": "optional: profile to open when the key is held, \"Default\" if missing, nothing if empty" });
+		}
+		NEXT_PAGE => description["settings"] = json!({ "hold": "optional: profile to open when the key is held" }),
 		MULTI_ACTION => description["note"] = json!("Runs its steps one after another. Set them with \"steps\" in edit_draft."),
 		TOGGLE_ACTION => description["note"] = json!("Runs the next one of its steps each time it is pressed. Set them with \"steps\" in edit_draft."),
 		_ if action.property_inspector.is_empty() => description["note"] = json!("This action has no settings."),

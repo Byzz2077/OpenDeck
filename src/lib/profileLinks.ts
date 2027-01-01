@@ -11,6 +11,10 @@ export type ProfileBranch = { group: ProfileGroup; link: ProfileLink; branches: 
 /** The built-in "switch profile" action. */
 export const PROFILE_SWITCH = "com.amansprojects.starterpack.switchprofile";
 
+/** The built-in actions for pages. They can open a profile when held. */
+export const PREVIOUS_PAGE = "com.amansprojects.starterpack.previouspage";
+export const NEXT_PAGE = "com.amansprojects.starterpack.nextpage";
+
 /** The profile that a "switch profile" action opens, for the built-in action and for Hold Switch. */
 export function linkedProfile(settings: any): string | undefined {
 	const target = settings?.tap ?? settings?.profile;
@@ -31,7 +35,13 @@ function findTargets({ settings, children }: ActionInstance, controller: string,
 export function hasMissingProfile(instance: ActionInstance, device: string, lists: { [device: string]: PagedProfile[] }): boolean {
 	const { action, settings, children } = instance;
 	const profiles = lists[settings?.device || device];
-	const targets = action.uuid == PROFILE_SWITCH ? [settings?.profile ?? "Default", settings?.hold, settings?.anticlockwise, settings?.clockwise] : [];
+	const isPageButton = action.uuid == PREVIOUS_PAGE || action.uuid == NEXT_PAGE;
+	const targets =
+		action.uuid == PROFILE_SWITCH
+			? [settings?.profile ?? "Default", settings?.hold, settings?.anticlockwise, settings?.clockwise]
+			: isPageButton
+				? [settings?.hold]
+				: [];
 	return (
 		targets.some((target) => target && profiles && !findPage(target, profiles)) || (children ?? []).some((child) => hasMissingProfile(child, device, lists))
 	);
