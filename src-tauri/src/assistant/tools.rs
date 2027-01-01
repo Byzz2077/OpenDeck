@@ -604,24 +604,56 @@ fn valid_profile_name(name: &str) -> bool {
 			.all(|part| !part.trim().is_empty() && part.len() <= 60 && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ' '))
 }
 
-/// Merges settings, and leaves out values that were hidden when they were read.
-fn merge_settings(settings: &mut Value, changes: &Value) -> Result<()> {
-	fn without_hidden(value: &Value) -> Value {
-		match value {
-			Value::Object(map) => Value::Object(map.iter().filter(|(_, value)| *value != HIDDEN).map(|(name, value)| (name.clone(), without_hidden(value))).collect()),
-			value => value.clone(),
+/// Finds what an item of a list was before it was edited, as items may have been moved or removed.
+fn counterpart<'a>(item: &Value, index: usize, count: usize, previous: &[&'a Value]) -> &'a Value {
+	let is_same = |other: &&&Value| without_secrets(other) == *item;
+	let at_index = previous.get(index);
+	at_index
+		.filter(is_same)
+		.or_else(|| previous.iter().find(is_same))
+		// It was edited, so it can only be told apart by its place.
+		.or(at_index.filter(|_| previous.len() == count))
+		.copied()
+		.unwrap_or(&Value::Null)
+}
+
+/// Puts the real values back in place of those that were hidden when the settings were read.
+fn with_secrets(value: &Value, current: &Value) -> Result<Value> {
+	Ok(match value {
+		Value::String(text) if text == HIDDEN => {
+			if current.is_null() {
+				bail!("there is no value behind {HIDDEN} there. Leave it out, or ask the user to enter it in OpenDeck.");
+			}
+			current.clone()
 		}
-	}
+		Value::Object(map) => Value::Object(
+			map.iter()
+				.map(|(name, value)| Ok((name.clone(), with_secrets(value, &current[name]).with_context(|| name.clone())?)))
+				.collect::<Result<_>>()?,
+		),
+		Value::Array(values) => {
+			let previous = current.as_array().map(|items| items.iter().collect::<Vec<_>>()).unwrap_or_default();
+			let items = values.iter().enumerate();
+			items
+				.map(|(index, value)| with_secrets(value, counterpart(value, index, values.len(), &previous)))
+				.collect::<Result<_>>()?
+		}
+		value => value.clone(),
+	})
+}
+
+fn merge_settings(settings: &mut Value, changes: &Value) -> Result<()> {
 	if changes.is_null() {
 		return Ok(());
 	}
 	if !changes.is_object() {
 		bail!("settings have to be an object");
 	}
+	let changes = with_secrets(changes, settings)?;
 	if !settings.is_object() {
 		*settings = json!({});
 	}
-	json_patch::merge(settings, &without_hidden(changes));
+	json_patch::merge(settings, &changes);
 	Ok(())
 }
 
@@ -673,9 +705,9 @@ fn new_instance(mut action: Action, context: ActionContext) -> ActionInstance {
 
 async fn set_steps(instance: &mut ActionInstance, steps: &[Step]) -> Result<()> {
 	let toggle = instance.action.uuid == TOGGLE_ACTION;
-	if instance.children.is_none() {
+	let Some(previous) = &instance.children else {
 		bail!("only {MULTI_ACTION} and {TOGGLE_ACTION} have steps");
-	}
+	};
 
 	let mut children = vec![];
 	for (index, step) in steps.iter().enumerate() {
@@ -688,7 +720,11 @@ async fn set_steps(instance: &mut ActionInstance, steps: &[Step]) -> Result<()> 
 			..instance.context.clone()
 		};
 		let mut child = new_instance(action, context);
-		merge_settings(&mut child.settings, &step.settings)?;
+		// Steps are replaced, but their secrets were hidden when they were read, and have to be taken from the previous ones.
+		// Those with another action only keep their place in the list.
+		let previous = previous.iter().map(|old| if old.action.uuid == step.action { &old.settings } else { &Value::Null }).collect::<Vec<_>>();
+		let settings = with_secrets(&step.settings, counterpart(&step.settings, index, steps.len(), &previous));
+		merge_settings(&mut child.settings, &settings.with_context(|| format!("step {}", index + 1))?)?;
 		children.push(child);
 	}
 
@@ -963,6 +999,36 @@ mod tests {
 		assert_eq!(settings["url"], "https://example.org");
 		assert_eq!(settings["accessToken"], "abc");
 		assert_eq!(settings["nested"]["api-key"], "def");
+	}
+
+	#[test]
+	fn secrets_in_lists_are_kept() {
+		let accounts = json!([{ "name": "A", "password": "abc" }, { "name": "B", "password": "def" }]);
+		let mut settings = json!({ "accounts": accounts });
+		let mut shown = without_secrets(&settings);
+		shown["accounts"][1]["name"] = json!("C");
+		merge_settings(&mut settings, &shown).unwrap();
+		assert_eq!(settings, json!({ "accounts": [{ "name": "A", "password": "abc" }, { "name": "C", "password": "def" }] }));
+	}
+
+	#[test]
+	fn secrets_stay_with_their_item() {
+		let item = |name: &str, password: &str| json!({ "name": name, "password": password });
+		let current = json!([item("A", "abc"), item("B", "def"), item("B", "ghi")]);
+		let moved = json!([item("B", HIDDEN), item("A", HIDDEN)]);
+		assert_eq!(with_secrets(&moved, &current).unwrap(), json!([item("B", "def"), item("A", "abc")]));
+		assert_eq!(with_secrets(&without_secrets(&current), &current).unwrap(), current);
+		// It is not clear which one this was.
+		assert!(with_secrets(&json!([item("C", HIDDEN)]), &current).is_err());
+	}
+
+	#[test]
+	fn hidden_values_are_never_saved() {
+		let mut settings = json!({ "accounts": [] });
+		for changes in [json!({ "token": HIDDEN }), json!({ "accounts": [{ "password": HIDDEN }] })] {
+			assert!(merge_settings(&mut settings, &changes).is_err());
+		}
+		assert_eq!(settings, json!({ "accounts": [] }));
 	}
 
 	#[test]
