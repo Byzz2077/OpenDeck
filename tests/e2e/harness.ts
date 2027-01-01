@@ -9,6 +9,7 @@ const APP = `${ROOT}src-tauri/target/debug/opendeck`;
 export const DEVICE = "xx-1";
 export const ECHO = "test.echo";
 export const BAR = "test.bar";
+export const DIAL = "test.dial";
 export const MULTI_ACTION = "opendeck.multiaction";
 export const TOGGLE_ACTION = "opendeck.toggleaction";
 export const STARTER_PACK = "com.amansprojects.starterpack";
@@ -90,7 +91,7 @@ class Deck {
 	#socket: WebSocket | undefined;
 	#server: Deno.HttpServer<Deno.NetAddr>;
 
-	constructor() {
+	constructor(readonly dials: number) {
 		this.#server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen() {} }, (request) => {
 			const { socket, response } = Deno.upgradeWebSocket(request);
 			socket.onmessage = ({ data }) => {
@@ -111,7 +112,7 @@ class Deck {
 
 	async connect() {
 		await until("the plugin has started", () => this.#socket, 40_000);
-		this.send("registerDevice", { id: DEVICE, name: "Test Deck", rows: 2, columns: 4, encoders: 0, touchpoints: 2, infobars: 1, type: 9 });
+		this.send("registerDevice", { id: DEVICE, name: "Test Deck", rows: 2, columns: 4, encoders: this.dials, touchpoints: 2, infobars: 1, type: 9 });
 	}
 
 	send(event: string, payload: Json, context?: string) {
@@ -200,19 +201,21 @@ type Options = {
 	profiles?: { [id: string]: { [position: number]: Json } };
 	/** Other files of the configuration. */
 	files?: { [path: string]: Json };
+	dials?: number;
 };
 
 export class App {
 	readonly home = Deno.makeTempDirSync({ prefix: "opendeck-test-" });
 	readonly config = `${this.home}/.config/opendeck`;
-	readonly deck = new Deck();
+	readonly deck: Deck;
 	#driver: Deno.ChildProcess | undefined;
 	#driverPort = 0;
 	#nativePort = 0;
 	#session = "";
 	#ai: AiApp[] = [];
 
-	constructor({ settings = {}, profiles = {}, files = {} }: Options) {
+	constructor({ settings = {}, profiles = {}, files = {}, dials = 0 }: Options) {
+		this.deck = new Deck(dials);
 		const plugin = `${this.config}/plugins/test.sdPlugin`;
 		Deno.mkdirSync(plugin, { recursive: true });
 		for (const { name } of Deno.readDirSync(`${ROOT}tests/e2e/plugin`)) Deno.copyFileSync(`${ROOT}tests/e2e/plugin/${name}`, `${plugin}/${name}`);
@@ -265,7 +268,7 @@ export class App {
 		const { sessionId } = await this.#request("POST", "/session", { capabilities: { alwaysMatch: { "tauri:options": { application: APP } } } });
 		this.#session = `/session/${sessionId}`;
 		await this.deck.connect();
-		await until("the deck is shown", () => this.script("return document.querySelectorAll('[role=gridcell]').length == 11"));
+		await until("the deck is shown", () => this.script("return document.querySelectorAll('[role=gridcell]').length == arguments[0]", 11 + this.deck.dials));
 	}
 
 	/** Ends the app without giving it time to save anything. */
@@ -306,6 +309,24 @@ export class App {
 	/** Runs a script in the window, and returns its result. */
 	script(script: string, ...args: Json[]): Promise<Json> {
 		return this.#request("POST", `${this.#session}/execute/sync`, { script, args });
+	}
+
+	/** Runs a command of the backend in the same way as the window does. */
+	async invoke(command: string, args: Json = {}): Promise<Json> {
+		const id = `result${crypto.randomUUID()}`;
+		await this.script(
+			`const [id, command, args] = arguments;
+			window.__TAURI_INTERNALS__.invoke(command, args).then(
+				(value) => (window[id] = { value }),
+				(error) => (window[id] = { error: String(error) }),
+			);`,
+			id,
+			command,
+			args,
+		);
+		const { value, error } = await until(`${command} has finished`, () => this.script("return window[arguments[0]]", id));
+		if (error) throw new Error(error);
+		return value;
 	}
 
 	async screenshot(path: string) {

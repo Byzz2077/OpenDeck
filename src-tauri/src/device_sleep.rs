@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 use dashmap::DashMap;
+use tokio::sync::Mutex;
 
 static SLEEP_TIMEOUT_MINUTES: AtomicU16 = AtomicU16::new(0);
 static LAST_ACTIVITY: LazyLock<DashMap<String, Instant>> = LazyLock::new(DashMap::new);
@@ -16,34 +17,72 @@ pub fn is_device_sleeping(device: &str) -> bool {
 	SLEEPING_DEVICES.contains_key(device)
 }
 
+/// Set the brightness that a device should have at the moment.
+pub async fn apply_brightness(device: &str) -> Result<(), anyhow::Error> {
+	// Without this, a device that falls asleep and wakes up at the same time could get both values in the wrong order.
+	static APPLYING: Mutex<()> = Mutex::const_new(());
+	let _guard = APPLYING.lock().await;
+	let brightness = if is_device_sleeping(device) { 0 } else { crate::store::get_settings().value.brightness };
+	crate::events::outbound::devices::send_brightness(device, brightness).await
+}
+
+/// Set the brightness of several devices. A problem with one of them does not affect the others.
+async fn apply_brightness_to(devices: Vec<String>) {
+	for device in devices {
+		if let Err(error) = apply_brightness(&device).await {
+			log::warn!("Failed to set the brightness of {device}: {error}");
+		}
+	}
+}
+
+/// Show the brightness that was just chosen in the settings, on devices that are asleep as well.
+pub async fn show_new_brightness() {
+	if !is_computer_lock_active() {
+		wake_all().await;
+	}
+	apply_brightness_to(connected_devices()).await;
+}
+
+fn connected_devices() -> Vec<String> {
+	crate::shared::DEVICES.iter().map(|entry| entry.id.clone()).collect()
+}
+
+fn is_computer_lock_active() -> bool {
+	SLEEP_WHEN_COMPUTER_LOCKED.load(Ordering::Relaxed) && COMPUTER_LOCKED.load(Ordering::Relaxed)
+}
+
+/// Wake all devices, as if something had been pressed on each of them.
+async fn wake_all() {
+	let devices = SLEEPING_DEVICES.iter().map(|entry| entry.key().clone()).collect::<Vec<_>>();
+	for device in &devices {
+		LAST_ACTIVITY.insert(device.clone(), Instant::now());
+		SLEEPING_DEVICES.remove(device);
+	}
+	apply_brightness_to(devices).await;
+}
+
 pub fn init_device_sleep() {
 	SLEEP_TIMEOUT_MINUTES.store(crate::store::get_settings().value.sleep_timeout_minutes, Ordering::Relaxed);
 	SLEEP_WHEN_COMPUTER_LOCKED.store(crate::store::get_settings().value.sleep_when_computer_locked, Ordering::Relaxed);
 
 	tokio::spawn(async {
 		loop {
-			if let Err(error) = sleep_idle_devices().await {
-				log::warn!("Failed to update sleeping devices: {error}");
-			}
+			sleep_idle_devices().await;
 			tokio::time::sleep(Duration::from_secs(2)).await;
 		}
 	});
 }
 
-pub async fn update_sleep_timeout_minutes(minutes: u16) -> Result<(), anyhow::Error> {
+pub async fn update_sleep_timeout_minutes(minutes: u16) {
 	SLEEP_TIMEOUT_MINUTES.store(minutes, Ordering::Relaxed);
-
-	if minutes == 0 && !(SLEEP_WHEN_COMPUTER_LOCKED.load(Ordering::Relaxed) && COMPUTER_LOCKED.load(Ordering::Relaxed)) {
-		for device in SLEEPING_DEVICES.iter().map(|entry| entry.key().clone()).collect::<Vec<_>>() {
-			wake_device(&device).await?;
-		}
+	if minutes == 0 && !is_computer_lock_active() {
+		wake_all().await;
 	}
-
-	Ok(())
 }
 
+/// Remember that something was pressed on a device. Returns whether that was only used to wake it.
 pub async fn note_activity(device: &str) -> Result<bool, anyhow::Error> {
-	if SLEEP_WHEN_COMPUTER_LOCKED.load(Ordering::Relaxed) && COMPUTER_LOCKED.load(Ordering::Relaxed) {
+	if is_computer_lock_active() {
 		return Ok(true);
 	}
 
@@ -57,79 +96,75 @@ pub fn deregister_device(device: &str) {
 }
 
 pub async fn sleep_device(device: String) -> Result<(), anyhow::Error> {
-	crate::events::outbound::devices::set_device_brightness(&device, 0).await?;
-	SLEEPING_DEVICES.insert(device, ());
-	Ok(())
+	if !crate::shared::DEVICES.contains_key(&device) {
+		anyhow::bail!("device {device} not found");
+	}
+	SLEEPING_DEVICES.insert(device.clone(), ());
+	apply_brightness(&device).await
 }
 
-async fn sleep_idle_devices() -> Result<(), anyhow::Error> {
+async fn sleep_idle_devices() {
 	let timeout = SLEEP_TIMEOUT_MINUTES.load(Ordering::Relaxed);
 	if timeout == 0 {
-		return Ok(());
+		return;
 	}
 
 	let idle_after = Duration::from_secs(timeout as u64 * 60);
-	let now = Instant::now();
-	let device_ids = LAST_ACTIVITY.iter().map(|entry| entry.key().clone()).collect::<Vec<_>>();
-
-	for device in device_ids {
-		let Some(last_activity) = LAST_ACTIVITY.get(&device).map(|entry| *entry.value()) else { continue };
-		if now.duration_since(last_activity) < idle_after || is_device_sleeping(&device) {
-			continue;
+	let idle = LAST_ACTIVITY
+		.iter()
+		.filter(|entry| entry.value().elapsed() >= idle_after)
+		.map(|entry| entry.key().clone())
+		.collect::<Vec<_>>();
+	for device in idle {
+		if !is_device_sleeping(&device)
+			&& let Err(error) = sleep_device(device).await
+		{
+			log::warn!("Failed to put a device to sleep: {error}");
 		}
-
-		sleep_device(device).await?;
 	}
-
-	Ok(())
 }
 
 pub async fn wake_device(device: &str) -> Result<bool, anyhow::Error> {
-	if SLEEPING_DEVICES.remove(device).is_some() {
-		let brightness = crate::store::get_settings().value.brightness;
-		crate::events::outbound::devices::set_device_brightness(device, brightness).await?;
-		return Ok(true);
+	if SLEEPING_DEVICES.remove(device).is_none() {
+		return Ok(false);
 	}
-
-	Ok(false)
+	apply_brightness(device).await?;
+	Ok(true)
 }
 
-pub async fn update_sleep_when_computer_locked(enabled: bool) -> Result<(), anyhow::Error> {
+pub async fn update_sleep_when_computer_locked(enabled: bool) {
 	SLEEP_WHEN_COMPUTER_LOCKED.store(enabled, Ordering::Relaxed);
-	if enabled && COMPUTER_LOCKED.load(Ordering::Relaxed) {
-		sleep_for_computer_lock().await?;
-	} else if !enabled {
-		wake_from_computer_lock().await?;
+	if COMPUTER_LOCKED.load(Ordering::Relaxed) {
+		if enabled {
+			sleep_for_computer_lock().await;
+		} else {
+			wake_all().await;
+		}
 	}
-	Ok(())
 }
 
-pub async fn sleep_for_computer_lock() -> Result<(), anyhow::Error> {
+pub async fn sleep_for_computer_lock() {
 	COMPUTER_LOCKED.store(true, Ordering::Relaxed);
 	if !SLEEP_WHEN_COMPUTER_LOCKED.load(Ordering::Relaxed) {
-		return Ok(());
+		return;
 	}
-	let device_ids = crate::shared::DEVICES.iter().map(|entry| entry.id.clone()).collect::<Vec<_>>();
-	for device in device_ids {
-		sleep_device(device).await?;
+	let devices = connected_devices();
+	for device in &devices {
+		SLEEPING_DEVICES.insert(device.clone(), ());
 	}
-	Ok(())
+	apply_brightness_to(devices).await;
 }
 
-pub async fn wake_from_computer_lock() -> Result<(), anyhow::Error> {
+pub async fn wake_from_computer_lock() {
 	COMPUTER_LOCKED.store(false, Ordering::Relaxed);
-	let device_ids = SLEEPING_DEVICES.iter().map(|entry| entry.key().clone()).collect::<Vec<_>>();
-	for device in device_ids {
-		LAST_ACTIVITY.insert(device.to_owned(), Instant::now());
-		wake_device(&device).await?;
-	}
-	Ok(())
+	wake_all().await;
 }
 
-pub async fn apply_initial_device_sleep(device: &str) -> Result<(), anyhow::Error> {
+/// Set the brightness of a device that was just connected.
+pub async fn register_device(device: &str) -> Result<(), anyhow::Error> {
 	LAST_ACTIVITY.insert(device.to_owned(), Instant::now());
-	if SLEEP_WHEN_COMPUTER_LOCKED.load(Ordering::Relaxed) && COMPUTER_LOCKED.load(Ordering::Relaxed) {
-		sleep_device(device.to_owned()).await?;
+	if is_computer_lock_active() {
+		SLEEPING_DEVICES.insert(device.to_owned(), ());
 	}
-	Ok(())
+	apply_brightness(device).await
 }

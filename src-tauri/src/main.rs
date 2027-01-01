@@ -465,7 +465,9 @@ If you have already donated, thank you so much for your support!"#,
 
 			futures::executor::block_on(tokio::task::unconstrained(store::profiles::flush_stale_profiles()));
 
-			tokio::spawn(elgato::reset_devices());
+			// Devices that do not respond must not keep the app from closing.
+			let reset = tokio::spawn(elgato::reset_devices());
+			let _ = futures::executor::block_on(tokio::task::unconstrained(async { tokio::time::timeout(Duration::from_secs(2), reset).await }));
 			if APTABASE_REGISTERED.load(std::sync::atomic::Ordering::Relaxed) {
 				use tauri_plugin_aptabase::EventTracker;
 				app.flush_events_blocking();

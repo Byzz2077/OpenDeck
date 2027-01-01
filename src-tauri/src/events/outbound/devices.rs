@@ -1,14 +1,12 @@
 use super::{send_to_all_plugins, send_to_plugin};
 
 use crate::animated_pictures::SIZE;
-use crate::encoder_layouts::generate_encoder_image;
 use crate::plugins::{DEVICE_NAMESPACES, info_param::DeviceInfo};
 
 use base64::Engine;
+use image::DynamicImage;
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageFormat, RgbaImage};
 use serde::Serialize;
-use std::io::Cursor;
 
 #[derive(Serialize)]
 #[allow(non_snake_case)]
@@ -50,73 +48,79 @@ struct SetImageEvent {
 	image: Option<String>,
 }
 
-/// Sends an image to a device. Use `animations::show` to replace what a slot shows.
-pub async fn send_image(context: &crate::shared::Context, image: Option<String>) -> Result<(), anyhow::Error> {
-	if let Some(plugin) = DEVICE_NAMESPACES.read().await.get(&context.device[..2]) {
-		let image = match (context.controller.as_str(), image) {
-			("Encoder", Some(img)) => Some(to_encoder_jpeg_data_uri(context, &img).await?),
-			(_, img) => img,
-		};
+/// What is shown in a slot. It is only converted if that is necessary for the device.
+pub enum Picture {
+	/// A data URL.
+	Encoded(String),
+	Drawn(DynamicImage),
+}
 
+impl Picture {
+	fn into_image(self) -> Result<DynamicImage, anyhow::Error> {
+		match self {
+			Self::Encoded(url) => Ok(image::load_from_memory(&crate::pictures::decode_data_url(&url)?)?),
+			Self::Drawn(image) => Ok(image),
+		}
+	}
+
+	fn into_data_url(self) -> Result<String, anyhow::Error> {
+		match self {
+			Self::Encoded(url) => Ok(url),
+			Self::Drawn(image) => {
+				let mut bytes = vec![];
+				JpegEncoder::new_with_quality(&mut bytes, 90).encode_image(&image.into_rgb8())?;
+				Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+			}
+		}
+	}
+}
+
+/// The plugin that provides a device, or nothing if it is used directly.
+async fn provider(device: &str) -> Option<String> {
+	DEVICE_NAMESPACES.read().await.get(device.get(..2)?).cloned()
+}
+
+/// Sends an image to a device. Use `animations::show` to replace what a slot shows.
+pub async fn send_image(context: &crate::shared::Context, picture: Option<Picture>) -> Result<(), anyhow::Error> {
+	if let Some(plugin) = provider(&context.device).await {
 		send_to_plugin(
-			plugin,
+			&plugin,
 			&SetImageEvent {
 				event: "setImage",
 				device: context.device.clone(),
 				controller: Some(context.controller.clone()),
 				position: Some(context.position),
-				image,
+				image: picture.map(Picture::into_data_url).transpose()?,
 			},
 		)
-		.await?;
-	} else if context.device.starts_with("sd-") {
-		crate::elgato::update_image(context, image.as_deref()).await?;
+		.await
+	} else {
+		crate::elgato::show(context, picture.map(Picture::into_image).transpose()?).await
 	}
-
-	Ok(())
 }
 
 /// Width and height of the images that the keys of a device show.
-pub async fn key_size(device: &str) -> u32 {
+pub fn key_size(device: &str) -> u32 {
 	// Plugins that provide devices resize the images themselves.
-	crate::elgato::key_size(device).await.unwrap_or(SIZE)
+	crate::elgato::key_size(device).unwrap_or(SIZE)
 }
 
 /// Sends a frame of the animated picture of a key to a device.
-pub async fn send_frame(context: &crate::shared::Context, frame: RgbaImage) -> Result<(), anyhow::Error> {
-	let frame = DynamicImage::from(DynamicImage::from(frame).into_rgb8());
-	let plugin = DEVICE_NAMESPACES.read().await.get(&context.device[..2]).cloned();
-	match plugin {
+pub async fn send_frame(context: &crate::shared::Context, frame: image::RgbaImage) -> Result<(), anyhow::Error> {
+	if let Some(plugin) = provider(&context.device).await
+		&& !crate::events::is_registered(&plugin)
+	{
 		// Messages for plugins that are not running are kept until they are, which would be too much for frames.
-		Some(plugin) if !crate::events::registered_plugins().await.contains(&plugin) => Ok(()),
-		Some(_) => send_image(context, Some(to_jpeg_data_url(&frame)?)).await,
-		None => crate::elgato::update_key(context, frame).await,
+		return Ok(());
 	}
-}
-
-fn to_jpeg_data_url(frame: &DynamicImage) -> Result<String, anyhow::Error> {
-	let mut bytes = vec![];
-	JpegEncoder::new_with_quality(&mut bytes, 90).encode_image(frame)?;
-	Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
-}
-
-async fn to_encoder_jpeg_data_uri(context: &crate::shared::Context, image: &str) -> Result<String, anyhow::Error> {
-	let data = image.split_once(',').unwrap().1;
-	let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
-
-	let img = generate_encoder_image(context, &bytes).await?;
-
-	let mut buf = Vec::new();
-	img.write_to(&mut Cursor::new(&mut buf), ImageFormat::Jpeg)?;
-	let encoded = base64::engine::general_purpose::STANDARD.encode(&buf);
-
-	Ok(format!("data:image/jpeg;base64,{encoded}"))
+	let frame = DynamicImage::from(DynamicImage::from(frame).into_rgb8());
+	send_image(context, Some(Picture::Drawn(frame))).await
 }
 
 pub async fn clear_screen(device: String) -> Result<(), anyhow::Error> {
-	if let Some(plugin) = DEVICE_NAMESPACES.read().await.get(&device[..2]) {
+	if let Some(plugin) = provider(&device).await {
 		send_to_plugin(
-			plugin,
+			&plugin,
 			&SetImageEvent {
 				event: "setImage",
 				device,
@@ -125,12 +129,10 @@ pub async fn clear_screen(device: String) -> Result<(), anyhow::Error> {
 				image: None,
 			},
 		)
-		.await?;
-	} else if device.starts_with("sd-") {
-		crate::elgato::clear_screen(&device).await?;
+		.await
+	} else {
+		crate::elgato::clear_screen(&device).await
 	}
-
-	Ok(())
 }
 
 #[derive(Serialize)]
@@ -140,34 +142,19 @@ struct SetBrightnessEvent {
 	brightness: u8,
 }
 
-/// Set the brightness for all devices.
-pub async fn set_brightness(brightness: u8) -> Result<(), anyhow::Error> {
-	for device in crate::shared::DEVICES.iter() {
-		set_device_brightness(&device.id, brightness).await?;
-	}
-
-	Ok(())
-}
-
-/// Set the brightness for a specific device.
-pub async fn set_device_brightness(device: &str, brightness: u8) -> Result<(), anyhow::Error> {
-	if crate::device_sleep::is_device_sleeping(device) {
-		return Ok(());
-	}
-
-	if let Some(plugin) = DEVICE_NAMESPACES.read().await.get(&device[..2]) {
+/// Sends a brightness to a device. Use `device_sleep::apply_brightness` to set the one that it should have.
+pub async fn send_brightness(device: &str, brightness: u8) -> Result<(), anyhow::Error> {
+	if let Some(plugin) = provider(device).await {
 		send_to_plugin(
-			plugin,
+			&plugin,
 			&SetBrightnessEvent {
 				event: "setBrightness",
 				device: device.to_owned(),
 				brightness,
 			},
 		)
-		.await?;
-	} else if device.starts_with("sd-") {
-		crate::elgato::set_brightness(device, brightness).await;
+		.await
+	} else {
+		crate::elgato::set_brightness(device, brightness).await
 	}
-
-	Ok(())
 }

@@ -4,7 +4,9 @@ use crate::plugins::{SpawnRequest, deactivate_plugin, initialise_plugin};
 use crate::shared::{config_dir, log_dir};
 use crate::store::profiles::{acquire_locks, get_instance};
 
+use std::path::Path;
 use std::sync::mpsc;
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, command};
 use tokio::fs;
@@ -61,24 +63,33 @@ pub async fn list_plugins(app: AppHandle) -> Result<Vec<PluginInfo>, Error> {
 	Ok(plugins)
 }
 
+async fn download(url: &str) -> Result<Vec<u8>, anyhow::Error> {
+	Ok(reqwest::get(url).await?.error_for_status()?.bytes().await?.to_vec())
+}
+
+/// Move an installed plugin out of the way, so that it can be put back if its update fails.
+async fn back_up(plugin: &Path, backup: &Path) -> std::io::Result<()> {
+	// A backup that was left behind by an earlier attempt would be in the way.
+	let _ = fs::remove_dir_all(backup).await;
+	if let Some(parent) = backup.parent() {
+		fs::create_dir_all(parent).await?;
+	}
+	// Windows may take a moment to let go of the files of a process that has ended.
+	for _ in 0..20 {
+		if fs::rename(plugin, backup).await.is_ok() {
+			return Ok(());
+		}
+		tokio::time::sleep(Duration::from_millis(100)).await;
+	}
+	fs::rename(plugin, backup).await
+}
+
 #[command]
 pub async fn install_plugin(app: AppHandle, url: Option<String>, file: Option<String>, fallback_id: Option<String>) -> Result<(), Error> {
-	let bytes = match file {
-		None => {
-			let resp = match reqwest::get(url.unwrap()).await {
-				Ok(resp) => resp,
-				Err(error) => return Err(anyhow::Error::from(error).into()),
-			};
-			use std::ops::Deref;
-			match resp.bytes().await {
-				Ok(bytes) => bytes.deref().to_owned(),
-				Err(error) => return Err(anyhow::Error::from(error).into()),
-			}
-		}
-		Some(path) => match std::fs::read(path) {
-			Ok(bytes) => bytes,
-			Err(error) => return Err(anyhow::Error::from(error).into()),
-		},
+	let bytes = match (file, url) {
+		(Some(path), _) => fs::read(path).await?,
+		(None, Some(url)) => download(&url).await?,
+		(None, None) => return Err(Error::new("no plugin to install was given".to_owned())),
 	};
 
 	let id = match crate::zip_extract::dir_name(std::io::Cursor::new(&bytes)) {
@@ -92,34 +103,36 @@ pub async fn install_plugin(app: AppHandle, url: Option<String>, file: Option<St
 		},
 	};
 
-	let _ = deactivate_plugin(&app, &id).await;
+	deactivate_plugin(&app, &id).await?;
 
-	let config_dir = config_dir();
-	let actual = config_dir.join("plugins").join(&id);
-
-	if actual.exists() {
-		let _ = fs::create_dir_all(config_dir.join("temp")).await;
-	}
-	let temp = config_dir.join("temp").join(&id);
-	let _ = fs::rename(&actual, &temp).await;
-
+	let plugins = config_dir().join("plugins");
+	let (actual, backup) = (plugins.join(&id), config_dir().join("temp").join(&id));
 	let tx = (*app.state::<mpsc::Sender<SpawnRequest>>()).clone();
-	if let Err(error) = crate::zip_extract::extract(std::io::Cursor::new(bytes), &config_dir.join("plugins"), Some(&id)) {
-		log::error!("Failed to unzip file: {}", error);
-		let _ = fs::rename(&temp, &actual).await;
-		let _ = initialise_plugin(actual, tx).await;
-		send_will_appear(&id).await;
-		return Err(anyhow::Error::from(error).into());
-	}
-	if let Err(error) = initialise_plugin(actual.clone(), tx.clone()).await {
-		log::warn!("Failed to initialise plugin at {}: {}", actual.display(), error);
-		let _ = fs::remove_dir_all(&actual).await;
-		let _ = fs::rename(&temp, &actual).await;
+	if actual.exists()
+		&& let Err(error) = back_up(&actual, &backup).await
+	{
 		let _ = initialise_plugin(actual, tx).await;
 		send_will_appear(&id).await;
 		return Err(error.into());
 	}
-	let _ = fs::remove_dir_all(config_dir.join("temp")).await;
+
+	let installed = match crate::zip_extract::extract(std::io::Cursor::new(bytes), &plugins, Some(&id)) {
+		Ok(()) => initialise_plugin(actual.clone(), tx.clone()).await,
+		Err(error) => Err(error.into()),
+	};
+	if let Err(error) = installed {
+		log::warn!("Failed to install plugin at {}: {error:#}", actual.display());
+		let _ = fs::remove_dir_all(&actual).await;
+		if backup.exists() {
+			fs::rename(&backup, &actual).await?;
+			let _ = initialise_plugin(actual, tx).await;
+			send_will_appear(&id).await;
+		} else {
+			crate::plugins::remove_actions(&id).await;
+		}
+		return Err(error.into());
+	}
+	let _ = fs::remove_dir_all(&backup).await;
 
 	// The new plugin process starts without knowing about the plugin's existing action
 	// instances, so tell it about them, as reloading a plugin does.
@@ -146,11 +159,7 @@ pub async fn remove_plugin(app: AppHandle, id: String) -> Result<(), Error> {
 		return Err(anyhow::Error::from(error).into());
 	}
 
-	let mut categories = crate::shared::CATEGORIES.write().await;
-	for category in categories.values_mut() {
-		category.actions.retain(|v| v.plugin != id);
-	}
-	categories.retain(|_, v| !v.actions.is_empty());
+	crate::plugins::remove_actions(&id).await;
 
 	let _ = fs::remove_file(log_dir().join("plugins").join(format!("{id}.log"))).await;
 	let _ = fs::remove_file(config_dir().join("settings").join(format!("{id}.json"))).await;

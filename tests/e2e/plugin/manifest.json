@@ -17,6 +17,14 @@
 			"States": [{ "Image": "icon" }]
 		},
 		{
+			"Name": "Dial",
+			"UUID": "test.dial",
+			"Icon": "icon",
+			"Controllers": ["Encoder"],
+			"Encoder": { "layout": "$X1" },
+			"States": [{ "Image": "icon" }]
+		},
+		{
 			"Name": "Bar",
 			"UUID": "test.bar",
 			"Icon": "icon",

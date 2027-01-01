@@ -80,10 +80,10 @@ pub fn image_data_url(file_path: &std::path::Path) -> Result<String, Error> {
 		_ => return Err(Error::new("not an image file".to_owned())),
 	};
 
-	let bytes = std::fs::read(file_path)?;
-	if bytes.len() > 100 * 1024 * 1024 {
+	if std::fs::metadata(file_path)?.len() > 100 * 1024 * 1024 {
 		return Err(Error::new("file too large".to_owned()));
 	}
+	let bytes = std::fs::read(file_path)?;
 
 	let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
 	Ok(format!("data:{mime};base64,{encoded}"))

@@ -4,7 +4,7 @@ mod webserver;
 
 use crate::APP_HANDLE;
 use crate::built_info::TARGET;
-use crate::shared::{CATEGORIES, Category, config_dir, convert_icon, is_flatpak, log_dir};
+use crate::shared::{Action, CATEGORIES, Category, config_dir, convert_icon, is_flatpak, log_dir};
 
 use std::collections::HashMap;
 use std::process::{Child, Command, Stdio};
@@ -20,17 +20,9 @@ use anyhow::anyhow;
 use log::{error, warn};
 use tokio::sync::{Mutex, RwLock};
 
-pub enum PluginChildType {
-	Wine,
-	Native,
-	Node,
-}
-
 enum PluginInstance {
 	Webview,
-	Wine(Child),
-	Native(Child),
-	Node(Child),
+	Process(Child),
 }
 
 pub static DEVICE_NAMESPACES: LazyLock<RwLock<HashMap<String, String>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
@@ -65,7 +57,36 @@ fn attach_parent_death_signal(command: &mut Command) {
 	}
 }
 
-pub type SpawnRequest = Box<dyn FnOnce() -> Result<(String, PluginChildType, Command), anyhow::Error> + Send>;
+/// Put the actions of a plugin in their category, in place of the ones that an earlier version of it may have had.
+fn replace_actions(categories: &mut HashMap<String, Category>, plugin: &str, name: String, icon: Option<String>, actions: Vec<Action>) {
+	if !actions.is_empty() {
+		let category = categories.entry(name.clone()).or_insert_with(|| Category { icon, actions: vec![] });
+		// The order of the list should not depend on which plugin was reloaded last.
+		let position = category.actions.iter().position(|action| action.plugin == plugin).unwrap_or(category.actions.len());
+		let later = category.actions.split_off(position);
+		category.actions.extend(actions.iter().cloned());
+		category.actions.extend(later.into_iter().filter(|old| old.plugin != plugin));
+	}
+	for (other, category) in categories.iter_mut() {
+		let is_new = |action: &Action| *other == name && action.plugin == plugin;
+		category
+			.actions
+			.retain(|old| is_new(old) || (old.plugin != plugin && !actions.iter().any(|action| action.uuid == old.uuid)));
+	}
+	categories.retain(|_, category| !category.actions.is_empty());
+}
+
+/// Remove the actions of a plugin that is not installed any more.
+pub async fn remove_actions(plugin: &str) {
+	replace_actions(&mut *CATEGORIES.write().await, plugin, String::new(), None, vec![]);
+}
+
+/// Whether the output of `node --version` belongs to a version that plugins can use.
+fn is_supported_node(version: &str) -> bool {
+	semver::Version::parse(version.trim().trim_start_matches('v')).is_ok_and(|version| version.major >= 20)
+}
+
+pub type SpawnRequest = Box<dyn FnOnce() -> Result<(String, Command), anyhow::Error> + Send>;
 
 /// Initialise a plugin from a given directory.
 pub async fn initialise_plugin(path: path::PathBuf, spawner_tx: mpsc::Sender<SpawnRequest>) -> anyhow::Result<()> {
@@ -115,11 +136,11 @@ pub async fn initialise_plugin(path: path::PathBuf, spawner_tx: mpsc::Sender<Spa
 				"arial" => "Liberation Sans",
 				"arial black" => "Archivo Black",
 				"comic sans ms" => "Comic Neue",
-				"courier" | "Courier New" => "Courier Prime",
+				"courier" | "courier new" => "Courier Prime",
 				"georgia" => "Tinos",
 				"impact" => "Anton",
-				"microsoft sans serif" | "Times New Roman" => "Liberation Serif",
-				"tahoma" | "Verdana" => "Open Sans",
+				"microsoft sans serif" | "times new roman" => "Liberation Serif",
+				"tahoma" | "verdana" => "Open Sans",
 				"trebuchet ms" => "Fira Sans",
 				_ => continue,
 			}
@@ -127,28 +148,7 @@ pub async fn initialise_plugin(path: path::PathBuf, spawner_tx: mpsc::Sender<Spa
 		}
 	}
 
-	{
-		let mut categories = CATEGORIES.write().await;
-		if let Some(category) = categories.get_mut(&manifest.category) {
-			for action in manifest.actions {
-				if let Some(index) = category.actions.iter().position(|v| v.uuid == action.uuid) {
-					category.actions.remove(index);
-				}
-				category.actions.push(action);
-			}
-		} else {
-			let mut category: Category = Category {
-				icon: manifest.category_icon,
-				actions: vec![],
-			};
-			for action in manifest.actions {
-				category.actions.push(action);
-			}
-			if !category.actions.is_empty() {
-				categories.insert(manifest.category, category);
-			}
-		}
-	}
+	replace_actions(&mut *CATEGORIES.write().await, &plugin_uuid, manifest.category, manifest.category_icon, manifest.actions);
 
 	if let Some(namespace) = manifest.device_namespace {
 		DEVICE_NAMESPACES.write().await.insert(namespace, plugin_uuid.to_owned());
@@ -247,8 +247,8 @@ pub async fn initialise_plugin(path: path::PathBuf, spawner_tx: mpsc::Sender<Spa
 		// Check for Node.js installation and version in one go.
 		let command = if is_flatpak() { "flatpak-spawn" } else { "node" };
 		let extra_args = if is_flatpak() { vec!["--host", "node"] } else { vec![] };
-		let version_output = Command::new(command).args(&extra_args).arg("--version").output();
-		if version_output.is_err() || String::from_utf8(version_output.unwrap().stdout).unwrap().trim() < "v20.0.0" {
+		let version = Command::new(command).args(&extra_args).arg("--version").output();
+		if !version.is_ok_and(|output| is_supported_node(&String::from_utf8_lossy(&output.stdout))) {
 			return Err(anyhow!("Node.js version 20.0.0 or higher is required"));
 		}
 
@@ -273,7 +273,7 @@ pub async fn initialise_plugin(path: path::PathBuf, spawner_tx: mpsc::Sender<Spa
 					use std::os::windows::process::CommandExt;
 					command.creation_flags(0x08000000);
 				}
-				Ok((plugin_uuid, PluginChildType::Node, command))
+				Ok((plugin_uuid, command))
 			}))
 			.map_err(|e| anyhow!(e.to_string()))?;
 	} else if use_wine {
@@ -312,7 +312,7 @@ pub async fn initialise_plugin(path: path::PathBuf, spawner_tx: mpsc::Sender<Spa
 				}
 				#[cfg(target_os = "linux")]
 				attach_parent_death_signal(&mut command);
-				Ok((plugin_uuid, PluginChildType::Wine, command))
+				Ok((plugin_uuid, command))
 			}))
 			.map_err(|e| anyhow!(e.to_string()))?;
 	} else {
@@ -345,7 +345,7 @@ pub async fn initialise_plugin(path: path::PathBuf, spawner_tx: mpsc::Sender<Spa
 					use std::os::windows::process::CommandExt;
 					command.creation_flags(0x08000000);
 				}
-				Ok((plugin_uuid, PluginChildType::Native, command))
+				Ok((plugin_uuid, command))
 			}))
 			.map_err(|e| anyhow!(e.to_string()))?;
 	}
@@ -359,6 +359,7 @@ pub async fn initialise_plugin(path: path::PathBuf, spawner_tx: mpsc::Sender<Spa
 	Ok(())
 }
 
+/// Stop a plugin if it is running, and forget everything that was meant for it.
 pub async fn deactivate_plugin(app: &AppHandle, uuid: &str) -> Result<(), anyhow::Error> {
 	{
 		let mut namespaces = DEVICE_NAMESPACES.write().await;
@@ -383,16 +384,14 @@ pub async fn deactivate_plugin(app: &AppHandle, uuid: &str) -> Result<(), anyhow
 					tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 				}
 			}
-			PluginInstance::Node(mut child) | PluginInstance::Wine(mut child) | PluginInstance::Native(mut child) => {
+			PluginInstance::Process(mut child) => {
 				child.kill()?;
 				child.wait()?;
 			}
 		}
-		crate::events::forget_plugin_socket(uuid).await;
-		Ok(())
-	} else {
-		Err(anyhow!("instance of plugin {} not found", uuid))
 	}
+	crate::events::forget_plugin(uuid);
+	Ok(())
 }
 
 #[cfg(windows)]
@@ -472,16 +471,9 @@ pub fn initialise_plugins() {
 	std::thread::spawn(|| {
 		for f in rx {
 			match f() {
-				Ok((plugin_uuid, child_type, mut command)) => match command.spawn() {
+				Ok((plugin_uuid, mut command)) => match command.spawn() {
 					Ok(child) => {
-						INSTANCES.blocking_lock().insert(
-							plugin_uuid,
-							match child_type {
-								PluginChildType::Wine => PluginInstance::Wine(child),
-								PluginChildType::Native => PluginInstance::Native(child),
-								PluginChildType::Node => PluginInstance::Node(child),
-							},
-						);
+						INSTANCES.blocking_lock().insert(plugin_uuid, PluginInstance::Process(child));
 					}
 					Err(error) => warn!("Failed to initialise plugin {}: {}", plugin_uuid, error),
 				},
@@ -579,6 +571,53 @@ async fn accept_connection(stream: TcpStream) {
 		Ok(event) => crate::events::register_plugin(event, socket).await,
 		Err(_) => {
 			let _ = crate::events::inbound::process_incoming_message(Ok(register_event), "", false).await;
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn actions(plugin: &str, uuids: &[&str]) -> Vec<Action> {
+		uuids
+			.iter()
+			.map(|uuid| serde_json::from_value(serde_json::json!({ "name": "", "uuid": uuid, "plugin": plugin, "states": [] })).unwrap())
+			.collect()
+	}
+
+	fn uuids(categories: &HashMap<String, Category>, name: &str) -> Vec<String> {
+		categories.get(name).into_iter().flat_map(|category| &category.actions).map(|action| action.uuid.clone()).collect()
+	}
+
+	#[test]
+	fn reloaded_plugins_keep_their_place() {
+		let mut categories = HashMap::new();
+		for (plugin, uuid) in [("a", "a.1"), ("b", "b.1"), ("c", "c.1")] {
+			replace_actions(&mut categories, plugin, "Tools".to_owned(), None, actions(plugin, &[uuid]));
+		}
+		replace_actions(&mut categories, "b", "Tools".to_owned(), None, actions("b", &["b.1", "b.2"]));
+		assert_eq!(uuids(&categories, "Tools"), ["a.1", "b.1", "b.2", "c.1"]);
+	}
+
+	#[test]
+	fn actions_that_a_plugin_no_longer_has_are_removed() {
+		let mut categories = HashMap::new();
+		replace_actions(&mut categories, "a", "Old".to_owned(), None, actions("a", &["a.1", "a.2"]));
+		replace_actions(&mut categories, "b", "New".to_owned(), None, actions("b", &["b.1"]));
+		replace_actions(&mut categories, "a", "New".to_owned(), None, actions("a", &["a.2"]));
+		assert!(!categories.contains_key("Old"));
+		assert_eq!(uuids(&categories, "New"), ["b.1", "a.2"]);
+
+		replace_actions(&mut categories, "a", String::new(), None, vec![]);
+		assert_eq!(uuids(&categories, "New"), ["b.1"]);
+		assert_eq!(categories.len(), 1);
+	}
+
+	#[test]
+	fn old_versions_of_node_are_refused() {
+		for (version, expected) in [("v20.0.0\n", true), ("v24.1.0", true), ("v100.0.0", true), ("v8.17.0", false), ("v18.20.4", false), ("", false)] {
+			assert_eq!(is_supported_node(version), expected, "{version}");
 		}
 	}
 }

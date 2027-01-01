@@ -187,3 +187,25 @@ pub fn get_settings() -> Store<Settings> {
 
 pub static SETTINGS_MUT: std::sync::LazyLock<tokio::sync::Mutex<Store<Settings>>> =
 	std::sync::LazyLock::new(|| tokio::sync::Mutex::new(Store::new_concurrent("settings", &crate::shared::config_dir(), Settings::default())));
+
+impl NotProfile for serde_json::Value {}
+
+/// Held while the settings of a plugin are read or written, as the plugin and its property inspector may do so at the same time.
+static GLOBAL_SETTINGS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn global_settings(plugin: &str) -> Store<serde_json::Value> {
+	Store::new_concurrent(plugin, &crate::shared::config_dir().join("settings"), serde_json::json!({}))
+}
+
+/// The settings that a plugin has saved for all of its actions.
+pub fn get_global_settings(plugin: &str) -> serde_json::Value {
+	let _guard = GLOBAL_SETTINGS.lock().unwrap();
+	global_settings(plugin).value
+}
+
+pub fn save_global_settings(plugin: &str, settings: serde_json::Value) -> Result<(), anyhow::Error> {
+	let _guard = GLOBAL_SETTINGS.lock().unwrap();
+	let mut store = global_settings(plugin);
+	store.value = settings;
+	store.save()
+}
