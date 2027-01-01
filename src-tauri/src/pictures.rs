@@ -82,17 +82,6 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
 	fs::rename(from, to)
 }
 
-/// Move a directory, even if one of its files is in use, which prevents it from being renamed on Windows.
-pub fn move_directory(from: &Path, to: &Path) -> std::io::Result<()> {
-	if fs::rename(from, to).is_err() {
-		copy_dir(from, to)?;
-		if let Err(error) = fs::remove_dir_all(from) {
-			log::warn!("Failed to remove images that were moved: {error}");
-		}
-	}
-	Ok(())
-}
-
 pub fn decode_data_url(url: &str) -> Result<Vec<u8>> {
 	Ok(STANDARD.decode(url.split_once(";base64,").context("the data URL has no base64")?.1)?)
 }
@@ -426,28 +415,6 @@ mod tests {
 		assert!(import_animation_in(&images.temporary(), b"GIF89a", 0).is_err());
 		assert!(import_animation_in(&images.temporary(), &gif(8, 8, &[(RED, 100)]), 0).unwrap().is_none());
 		assert!(files(&images.temporary()).is_empty());
-	}
-
-	#[test]
-	fn directories_are_moved() {
-		let images = Images::new("moved");
-		fs::create_dir_all(images.a()).unwrap();
-		fs::write(images.a().join("0.png"), b"picture").unwrap();
-		move_directory(&images.a(), &images.b()).unwrap();
-		assert_eq!(fs::read(images.b().join("0.png")).unwrap(), b"picture");
-		assert!(!images.a().exists());
-	}
-
-	/// Renaming the directory of an open file fails on Windows.
-	#[test]
-	fn directories_are_moved_while_a_file_is_in_use() {
-		let images = Images::new("in-use");
-		fs::create_dir_all(images.a()).unwrap();
-		fs::write(images.a().join("0.png"), b"picture").unwrap();
-		let open = File::open(images.a().join("0.png")).unwrap();
-		move_directory(&images.a(), &images.b()).unwrap();
-		assert_eq!(fs::read(images.b().join("0.png")).unwrap(), b"picture");
-		drop(open);
 	}
 
 	#[test]

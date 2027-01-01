@@ -1,75 +1,66 @@
-/** Profiles that are connected as pages, in their order. */
-export type PageSet = { name: string; pages: string[] };
+/** A profile with its pages in the order of the user. Pages that only have a number have no title. */
+export type PagedProfile = { folder: string; name: string; pages: { id: string; title: string }[]; colour?: string | null };
 
 /** A page is shown with its number, which starts at 1. */
-export type ProfilePage = { id: string; name: string; number: number };
-/** A set of pages, or a profile that is not connected to others. */
-export type ProfileGroup = { name: string; pages: ProfilePage[] };
+export type ProfilePage = { id: string; title: string; number: number };
+export type ProfileGroup = { folder: string; name: string; pages: ProfilePage[]; colour?: string | null };
 export type ProfileSection = { folder: string; groups: ProfileGroup[] };
 
-function split(id: string): { folder: string; name: string } {
-	const index = id.indexOf("/");
-	return index == -1 ? { folder: "", name: id } : { folder: id.slice(0, index), name: id.slice(index + 1) };
-}
-
-function tidy(name: string): string {
-	const spaced = name.replace(/_/g, " ").trim();
-	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
-}
-
-/** Whether a profile is used internally, such as for drafts. Users cannot choose names that start like this. */
+/** Whether a profile is used internally, such as for drafts. */
 export function isHiddenProfile(id: string): boolean {
 	return id.startsWith("~");
 }
 
-/** The readable form of a profile ID. Only for display: the ID itself never changes. */
-export function displayName(id: string): string {
-	return tidy(split(id).name);
+/** The name with the folder, such as "Work/Mail". */
+export function fullName({ folder, name }: { folder: string; name: string }): string {
+	return folder ? `${folder}/${name}` : name;
 }
 
-/** The number of a page that is linked to from another page of its set. */
-export function siblingNumber(target: string, current: string | undefined, sets: PageSet[]): number | undefined {
-	const set = sets.find(({ pages }) => pages.includes(target));
-	return set && current != undefined && set.pages.includes(current) ? set.pages.indexOf(target) + 1 : undefined;
+/** The readable form of an ID, for profiles that have no name yet. */
+function readable(id: string): string {
+	const spaced = id
+		.slice(id.indexOf("/") + 1)
+		.replace(/_/g, " ")
+		.trim();
+	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
-/** Sorts profiles into folders, and gathers connected ones into a single group. It is in the folder of its first page. */
-export function groupProfiles(ids: string[], sets: PageSet[]): ProfileSection[] {
-	const connected = sets.map(({ name, pages }) => ({ name, pages: pages.filter((id) => ids.includes(id)) })).filter(({ pages }) => pages.length);
-	const alone = ids.filter((id) => !connected.some(({ pages }) => pages.includes(id)));
+export function hasPage(id: string, profiles: PagedProfile[]): boolean {
+	return profiles.some(({ pages }) => pages.some((page) => page.id == id));
+}
 
+/** What a page is called outside of its profile. The first one stands for the whole profile. */
+export function profileName(id: string, profiles: PagedProfile[] = []): string {
+	for (const { name, pages } of profiles) {
+		const index = pages.findIndex((page) => page.id == id);
+		if (index == -1) continue;
+		return index == 0 ? name : pages[index].title ? `${name}, ${pages[index].title}` : `${name} ${index + 1}`;
+	}
+	return readable(id);
+}
+
+/** The page that a link leads to. Links can also be written by hand, with the name of a profile. */
+export function findPage(target: string, profiles: PagedProfile[]): string | undefined {
+	const ids = profiles.flatMap(({ pages }) => pages.map(({ id }) => id));
+	if (ids.includes(target)) return target;
+	return ids.find((id) => {
+		const { folder } = profiles.find(({ pages }) => pages.some((page) => page.id == id))!;
+		return fullName({ folder, name: profileName(id, profiles) }) == target;
+	});
+}
+
+/** The number of a page that is linked to from another page of its profile. */
+export function siblingNumber(target: string, current: string | undefined, profiles: PagedProfile[]): number | undefined {
+	const pages = profiles.find(({ pages }) => pages.some(({ id }) => id == target))?.pages;
+	return pages?.some(({ id }) => id == current) ? pages.findIndex(({ id }) => id == target) + 1 : undefined;
+}
+
+/** Sorts profiles into their folders, where they keep their order. */
+export function groupProfiles(profiles: PagedProfile[]): ProfileSection[] {
 	const sections = new Map<string, ProfileGroup[]>();
-	for (const { name, pages } of [...connected, ...alone.map((id) => ({ name: "", pages: [id] }))]) {
-		const { folder } = split(pages[0]);
-		const group = {
-			name: (pages.length > 1 && name) || displayName(pages[0]),
-			pages: pages.map((id, index) => ({ id, name: displayName(id), number: index + 1 })),
-		};
+	for (const { folder, name, pages, colour } of profiles) {
+		const group = { folder, name, colour, pages: pages.map((page, index) => ({ ...page, number: index + 1 })) };
 		sections.set(folder, [...(sections.get(folder) ?? []), group]);
 	}
-
-	return [...sections]
-		.sort(([a], [b]) => a.localeCompare(b))
-		.map(([folder, groups]) => ({
-			folder,
-			groups: groups.sort((a, b) => (a.pages[0].id == "Default" ? -1 : b.pages[0].id == "Default" ? 1 : a.name.localeCompare(b.name))),
-		}));
-}
-
-/** A name for a new page that no profile has yet. */
-export function newPageId(group: ProfileGroup, ids: string[]): string {
-	const { folder } = split(group.pages[0].id);
-	// Only these characters can be used in names of profiles.
-	const name =
-		group.name
-			.normalize("NFD")
-			.replace(/[^a-zA-Z0-9_ ]/g, "")
-			.replace(/\s+/g, " ")
-			.trim() || "Page";
-	// Files that only differ in upper and lower case are the same on some systems.
-	const taken = new Set(ids.map((id) => id.toLowerCase()));
-	for (let number = group.pages.length + 1; ; number++) {
-		const id = `${folder ? `${folder}/` : ""}${name} ${number}`;
-		if (!taken.has(id.toLowerCase())) return id;
-	}
+	return [...sections].sort(([a], [b]) => a.localeCompare(b)).map(([folder, groups]) => ({ folder, groups }));
 }

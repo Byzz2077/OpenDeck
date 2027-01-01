@@ -74,7 +74,7 @@
 			"States": [{ "Image": "actionDefaultImage" }],
 			"Controllers": ["Keypad", "Encoder"],
 			"SupportedInMultiActions": true,
-			"Tooltip": "Open the previous page of a profile that has several",
+			"Tooltip": "Open the previous page of a profile that has several, or the default profile when held",
 			"UUID": "com.amansprojects.starterpack.previouspage"
 		},
 		{
@@ -83,7 +83,7 @@
 			"States": [{ "Image": "actionDefaultImage" }],
 			"Controllers": ["Keypad", "Encoder"],
 			"SupportedInMultiActions": true,
-			"Tooltip": "Open the next page of a profile that has several",
+			"Tooltip": "Open the next page of a profile that has several, or another profile when held",
 			"UUID": "com.amansprojects.starterpack.nextpage"
 		},
 		{

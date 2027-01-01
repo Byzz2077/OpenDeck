@@ -45,24 +45,24 @@
 		}
 	}
 
-	function setSlot({ device: id, profile: profileId, controller, position }: Context, instance: ActionInstance | null) {
-		// Another profile may have been opened while the backend was busy.
-		if (device.id != id || profile.id != profileId) return;
+	/** Puts an instance in a slot. The profile may have been loaded again or closed while the instance was created. */
+	function put({ profile: id, controller, position }: Context, instance: ActionInstance | null) {
+		if (profile.id != id) return;
 		slotsOf(profile, controller)[position] = instance;
 		profile = profile;
 	}
 
 	async function createInstance(destination: Context, action: Action) {
 		if (slotsOf(profile, destination.controller)[destination.position]) return;
-		setSlot(destination, await withLatestState(destination, () => invoke("create_instance", { context: destination, action })));
+		put(destination, await withLatestState(destination, () => invoke("create_instance", { context: destination, action })));
 	}
 
 	/** Moves or copies an instance. Nothing happens if it can't be used there, or if the destination is not empty. */
 	async function moveInstance(source: Context, destination: Context, retain: boolean) {
 		const moved = await withLatestState(destination, () => invoke("move_instance", { source, destination, retain }));
 		if (!moved) return;
-		setSlot(destination, moved);
-		if (!retain) setSlot(source, null);
+		put(destination, moved);
+		if (!retain) put(source, null);
 	}
 
 	function handleDragStart({ dataTransfer }: DragEvent, { controller, position }: Slot) {
@@ -97,13 +97,13 @@
 		const replace = slotsOf(profile, destination.controller)[destination.position] != null;
 		if (replace) {
 			// The property inspector of the previous action has to go first, as the new instance has the same context.
-			setSlot(destination, null);
+			put(destination, null);
 			$inspectedInstance = destination;
 			await tick();
 		}
 		const create: InstanceRequest = () => invoke(replace ? "replace_instance" : "create_instance", { context: destination, action });
 		const created = await withLatestState(destination, create, replace);
-		setSlot(destination, created);
+		put(destination, created);
 		if (created) $inspectedInstance = created.context;
 	}
 
@@ -204,7 +204,7 @@
 							{place}
 							{label}
 							inslot={profile.keys[context.position]}
-							on:clear={() => setSlot(context, null)}
+							on:clear={() => put(context, null)}
 							on:dragover={handleDragOver}
 							on:drop={(event) => handleDrop(event, context)}
 							on:dragstart={(event) => handleDragStart(event, context)}
@@ -224,7 +224,7 @@
 					{place}
 					label={place}
 					inslot={profile.sliders[context.position]}
-					on:clear={() => setSlot(context, null)}
+					on:clear={() => put(context, null)}
 					on:dragover={handleDragOver}
 					on:drop={(event) => handleDrop(event, context)}
 					on:dragstart={(event) => handleDragStart(event, context)}
@@ -244,7 +244,7 @@
 						{place}
 						label={place}
 						inslot={slotsOf(profile, context.controller)[context.position]}
-						on:clear={() => setSlot(context, null)}
+						on:clear={() => put(context, null)}
 						on:dragover={handleDragOver}
 						on:drop={(event) => handleDrop(event, context)}
 						on:dragstart={(event) => handleDragStart(event, context)}

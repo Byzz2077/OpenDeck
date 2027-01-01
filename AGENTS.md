@@ -119,7 +119,13 @@ An `ActionContext` extends this with an action instance index for nested actions
 
 ### Profile Management
 
-Profiles are device-specific JSON files in `<config_dir>/<device_id>/<profile_name>.json`:
+Profiles are device-specific JSON files in `<config_dir>/profiles/<device_id>/<id>.json`. `profiles/<device_id>.json` holds the selected profile and how profiles are shown (`SavedProfiles` in `store/pages.rs`): order, page sets, names, colours.
+
+- **IDs are not names**: ID = file name, never changes. Everything that refers to a page (settings, contexts, `applications.json`) uses the ID. Get names from `Profiles` (Rust) or `profileNames.ts`, never from the ID.
+- **Changes**: always through the command `change_profiles` (`changeProfiles()` in `profileLists.ts`), which also updates keys and application profiles that open a changed profile.
+- **Open profile**: `openProfiles.ts` is the only place in the window that knows which profile is open. Switch with `openProfile()`, do not keep copies.
+- **Sorting lists**: `createSorter()` in `sorter.ts`.
+
 
 ```rust
 // Read profile
@@ -130,7 +136,7 @@ let profile = locks.profile_stores.get_profile_store(&device, "Default")?;
 let mut locks = crate::store::profiles::acquire_locks_mut().await;
 let slot = crate::store::profiles::get_slot_mut(&context, &mut locks).await?;
 *slot = Some(new_instance);
-crate::store::profiles::save_profile(&device.id, &mut locks).await?;
+crate::store::profiles::save_profile(&device.id, &context.profile, &mut locks).await?;
 ```
 
 Auto-switching: `application_watcher.rs` polls active window every 250ms, triggers profile changes via `SwitchProfileEvent` emitted to frontend.
@@ -140,7 +146,7 @@ Auto-switching: `application_watcher.rs` polls active window every 250ms, trigge
 **Button press**: `elgato.rs` → `outbound::keypad::key_down()` → WebSocket → Plugin's `key_down` handler
 **Set image**: Plugin sends `setImage` → `inbound::states::set_image()` → `elgato::update_image()` → Device hardware
 **Overlay**: Optional `overlay` in payload of `setImage` = image drawn on top of picture chosen by user (`image_override`), ignored otherwise. Not saved, plugins resend on `willAppear`.
-**Switch page**: Starter pack sends `switchPage` with offset → `inbound::misc::switch_page()` → `store::pages::neighbour()` → same as `switchProfile`. Page sets saved as `page_sets` in `profiles/<device>.json`, names of profiles irrelevant. Names only used once to take over sets from earlier versions.
+**Switch page**: Starter pack sends `switchPage` with offset → `inbound::misc::switch_page()` → `store::pages::neighbour()` → same as `switchProfile`. Names only used once to take over page sets from earlier versions.
 **Property inspector**: User edits in iframe → `sendToPlugin` → Plugin updates → `setSettings` → Profile saved
 
 ## Integration Points

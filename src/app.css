@@ -34,10 +34,8 @@
 	border-color: var(--color-gray-200, currentColor);
 }
 
-button:focus:not(:focus-visible),
-select:focus:not(:focus-visible),
-input:focus,
-textarea:focus {
+/* Outlines that show what is selected have to win, as what was clicked also has the focus. */
+:where(button:focus:not(:focus-visible), select:focus:not(:focus-visible), input:focus, textarea:focus) {
 	@apply outline-hidden;
 }
 

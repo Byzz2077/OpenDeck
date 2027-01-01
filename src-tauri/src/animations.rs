@@ -259,7 +259,7 @@ pub async fn stop_all(device: Option<&str>) {
 	}
 }
 
-/// Stops the animations that are read from files in a directory, which can not be renamed on Windows until they are closed.
+/// Stops the animations that are read from files in a directory, which can not be deleted on Windows until they are closed.
 pub async fn close_files(directory: &Path) {
 	// Only keys have animations. The slots of dials must not be locked here, as they need the profiles, which the caller may have locked.
 	for slot in slots(|(_, controller, _)| controller == "Keypad") {

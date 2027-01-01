@@ -1,5 +1,7 @@
 use super::{ContextEvent, PayloadEvent};
 
+use crate::store::profiles::is_hidden_profile;
+
 use tauri::{Emitter, Manager};
 
 use serde::{Deserialize, Serialize};
@@ -46,15 +48,29 @@ pub async fn show_ok(event: ContextEvent) -> Result<(), anyhow::Error> {
 pub struct SwitchProfileEvent {
 	device: String,
 	profile: String,
+	/// The instance that this was sent for. It shows a warning if the profile does not exist.
+	#[serde(default, skip_serializing)]
+	context: Option<crate::shared::ActionContext>,
 }
 
 pub async fn switch_profile(mut event: SwitchProfileEvent) -> Result<(), anyhow::Error> {
-	let selected = crate::store::profiles::DEVICE_STORES.write().await.get_selected_profile(&event.device);
+	let mut device_stores = crate::store::profiles::DEVICE_STORES.write().await;
+	let selected = device_stores.get_selected_profile(&event.device);
 	if let Ok(selected) = selected
 		&& let Some(profile) = crate::assistant::drafts::resolve_link(&event.device, &selected, &event.profile)
 	{
 		event.profile = profile;
+	} else if !is_hidden_profile(&event.profile) {
+		let Some(profile) = device_stores.get_profiles(&event.device)?.find(&event.profile).map(str::to_owned) else {
+			log::warn!("There is no profile {} to switch to", event.profile);
+			return match event.context {
+				Some(context) => show_alert(ContextEvent { context }).await,
+				None => Ok(()),
+			};
+		};
+		event.profile = profile;
 	}
+	drop(device_stores);
 	let app_handle = crate::APP_HANDLE.get().unwrap();
 	app_handle.get_webview_window("main").unwrap().emit("switch_profile", event)?;
 	Ok(())
@@ -72,10 +88,17 @@ pub async fn switch_page(event: SwitchPageEvent) -> Result<(), anyhow::Error> {
 	let selected = device_stores.get_selected_profile(&event.device)?;
 	// A page that a draft is tried in has another ID.
 	let current = crate::assistant::drafts::draft_target(&selected).unwrap_or(selected);
-	let page = crate::store::pages::neighbour(&device_stores.get_page_sets(&event.device)?, &current, event.offset);
+	let page = device_stores.get_profiles(&event.device)?.neighbour(&current, event.offset).map(str::to_owned);
 	drop(device_stores);
 	match page {
-		Some(profile) => switch_profile(SwitchProfileEvent { device: event.device, profile }).await,
+		Some(profile) => {
+			switch_profile(SwitchProfileEvent {
+				device: event.device,
+				profile,
+				context: None,
+			})
+			.await
+		}
 		None => Ok(()),
 	}
 }

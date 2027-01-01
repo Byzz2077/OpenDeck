@@ -8,13 +8,15 @@
 	import Copy from "phosphor-svelte/lib/Copy";
 	import Pencil from "phosphor-svelte/lib/Pencil";
 	import Trash from "phosphor-svelte/lib/Trash";
+	import Warning from "phosphor-svelte/lib/Warning";
 	import InstanceEditor from "./InstanceEditor.svelte";
 
 	import { listenWhileMounted } from "$lib/events";
 	import { t } from "$lib/i18n";
 	import { describeInstance, isSameSlot, keyPanelMode, LOOK_TARGET, parseContext } from "$lib/keyPanel";
-	import { pageSets } from "$lib/pageSets";
 	import { portal } from "$lib/portal";
+	import { hasMissingProfile } from "$lib/profileLinks";
+	import { profileLists } from "$lib/profileLists";
 	import { copiedItem, inspectedInstance, inspectedParentAction, openContextMenu } from "$lib/propertyInspector";
 	import { CanvasLock, clearCanvas, renderImage } from "$lib/rendererHelper";
 	import { settings } from "$lib/settings";
@@ -212,10 +214,14 @@
 		await invoke("trigger_virtual_press", { context });
 	}
 
-	$: touchPointLabel = slot ? describeInstance(slot, context?.profile, $pageSets[context?.device ?? ""] ?? [], $t) : "";
+	$: touchPointLabel = slot ? describeInstance(slot, context?.profile, $profileLists[context?.device ?? ""] ?? [], $t) : "";
+
+	$: isMissing = slot != null && context != null && hasMissingProfile(slot, context.device, $profileLists);
 
 	$: accessibleLabel =
-		label + (slot ? ": " + slot.action.name + (state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "") : "");
+		label +
+		(slot ? ": " + slot.action.name + (state?.show && (state?.text_override || state?.text) ? " - " + (state.text_override || state.text) : "") : "") +
+		(isMissing ? `. ${$t("profile_switch.missing")}` : "");
 </script>
 
 <div class="relative" style={`transform: scale(${(112 /* desired inner size */ / size) * scale});`}>
@@ -264,6 +270,14 @@
 				<span class="w-1/3 border-t-4 border-neutral-500"></span>
 			{/if}
 		</div>
+	{/if}
+	{#if isMissing}
+		<span
+			class="absolute top-1 right-1 grid place-items-center w-9 h-9 bg-yellow-400 text-neutral-900 rounded-full shadow-lg pointer-events-none"
+			aria-hidden="true"
+		>
+			<Warning size="24" weight="bold" />
+		</span>
 	{/if}
 </div>
 

@@ -1,4 +1,5 @@
 mod device_brightness;
+mod hold;
 mod input_simulation;
 mod open_url;
 mod run_command;
