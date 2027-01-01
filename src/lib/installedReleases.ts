@@ -1,28 +1,13 @@
-import { type Writable, writable } from "svelte/store";
-
-const STORAGE_KEY = "opendeck_installed_releases";
+import { persisted } from "./persisted.ts";
 
 /** The release a plugin was installed from, and the version in its manifest at that time. */
 type InstalledReleases = { [plugin: string]: { tag: string; version: string } };
-
-function load(): InstalledReleases {
-	try {
-		return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") ?? {};
-	} catch {
-		return {};
-	}
-}
 
 /**
  * Some releases still have the version of an earlier one in their manifest, which would make them look outdated right after
  * installing them. Remembering the release makes it possible to tell that they are up to date.
  */
-export const installedReleases: Writable<InstalledReleases> = writable(load());
-installedReleases.subscribe((value) => {
-	try {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
-	} catch {}
-});
+export const installedReleases = persisted<InstalledReleases>("opendeck_installed_releases", {});
 
 export function rememberRelease(plugin: string, tag: string, version: string) {
 	installedReleases.update((releases) => ({ ...releases, [plugin]: { tag, version } }));

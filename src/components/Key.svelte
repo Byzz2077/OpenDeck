@@ -11,6 +11,7 @@
 	import Warning from "phosphor-svelte/lib/Warning";
 	import InstanceEditor from "./InstanceEditor.svelte";
 
+	import { listenWhileMounted } from "$lib/events";
 	import { t } from "$lib/i18n";
 	import { describeInstance, isSameSlot, keyPanelMode, LOOK_TARGET, parseContext } from "$lib/keyPanel";
 	import { portal } from "$lib/portal";
@@ -21,8 +22,10 @@
 	import { settings } from "$lib/settings";
 
 	import { invoke } from "@tauri-apps/api/core";
-	import { listen } from "@tauri-apps/api/event";
-	import { tick } from "svelte";
+	import { createEventDispatcher, tick } from "svelte";
+
+	/** Fires "clear" when the instance was removed from the slot. */
+	const dispatch = createEventDispatcher<{ clear: void }>();
 
 	export let context: Context | null;
 	export let label: string = "";
@@ -57,11 +60,11 @@
 		}
 	}
 
-	listen("update_state", ({ payload }: { payload: { context: string; contents: ActionInstance | null } }) => {
+	listenWhileMounted<{ context: string; contents: ActionInstance | null }>("update_state", (payload) => {
 		if (payload.context == slot?.context) slot = payload.contents;
 	});
 
-	listen("key_moved", ({ payload }: { payload: { context: Context; pressed: boolean } }) => {
+	listenWhileMounted<{ context: Context; pressed: boolean }>("key_moved", (payload) => {
 		// The profile is not compared, as it may have changed between pressing the key and releasing it.
 		const { device, controller, position } = payload.context;
 		if (context?.device == device && context.controller == controller && context.position == position) pressed = payload.pressed;
@@ -139,7 +142,7 @@
 		}
 		await invoke("remove_instance", { context: slot.context });
 		slot = null;
-		inslot = slot;
+		dispatch("clear");
 		await tick();
 		$inspectedInstance = context;
 	}
@@ -147,15 +150,15 @@
 	let showAlert: boolean = false;
 	let showOk: boolean = false;
 	let timeouts: number[] = [];
-	listen("show_alert", ({ payload }: { payload: string }) => {
-		if (!slot || payload != slot.context) return;
+	listenWhileMounted<string>("show_alert", (context) => {
+		if (!slot || context != slot.context) return;
 		timeouts.forEach(clearTimeout);
 		showOk = false;
 		showAlert = true;
 		timeouts.push(setTimeout(() => (showAlert = false), 1.5e3));
 	});
-	listen("show_ok", ({ payload }: { payload: string }) => {
-		if (!slot || payload != slot.context) return;
+	listenWhileMounted<string>("show_ok", (context) => {
+		if (!slot || context != slot.context) return;
 		timeouts.forEach(clearTimeout);
 		showAlert = false;
 		showOk = true;
@@ -176,34 +179,35 @@
 	$: canvasStyle = isTouchPoint
 		? `width: ${size + BORDER}px; height: ${TOUCHPOINT_HEIGHT}px; margin: 0 ${-(size + BORDER - OUTER_SIZE) / 2}px;`
 		: `margin: ${-(size + BORDER - OUTER_SIZE) / 2}px;`;
-	$: (async () => {
-		const sl = structuredClone(slot);
-		if (!sl) {
-			const unlock = await lock.lock();
-			try {
-				if (canvas) clearCanvas(canvas);
-				if (active) await invoke("update_image", { context, image: null, temporary: false });
-			} finally {
-				unlock();
-			}
-		} else {
-			const unlock = await lock.lock();
-			try {
-				let fallback = sl.action.states[sl.current_state]?.image ?? sl.action.icon;
-				if (state && canvas) await renderImage(canvas, context, state, fallback, showOk, showAlert, true, active, pressed, $settings?.rotation);
-			} finally {
-				unlock();
-			}
-		}
-	})();
+	// Other settings change often, such as the brightness, and must not draw every key again.
+	$: rotation = $settings?.rotation ?? 0;
+	$: if (canvas) draw(slot, { slot: active ? context : null, showOk, showAlert, pressed, rotation });
 
-	function clearAndRedraw() {
-		canvas?.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
-		slot = slot;
+	let latestDraw = 0;
+	async function draw(instance: ActionInstance | null, options: Parameters<typeof renderImage>[3]) {
+		const id = ++latestDraw;
+		// Plugins may replace the instance while an earlier image is still being drawn.
+		instance = structuredClone(instance);
+		const unlock = await lock.lock();
+		try {
+			// Only the latest one matters if the key has changed several times in the meantime.
+			if (id != latestDraw) return;
+			const state = instance?.states[instance.current_state];
+			if (instance && state) {
+				await renderImage(canvas, state, instance.action.states[instance.current_state]?.image ?? instance.action.icon, options);
+			} else if (!instance) {
+				if (canvas) clearCanvas(canvas);
+				if (options?.slot) await invoke("update_image", { context: options.slot, image: null, temporary: false });
+			}
+		} finally {
+			unlock();
+		}
 	}
-	$: if ($settings?.rotation != undefined) {
-		clearAndRedraw();
-	}
+
+	// Keys with an action are drawn when the profile has been loaded again, but nothing changes for empty ones.
+	listenWhileMounted("rerender_images", () => {
+		if (!slot && active) draw(null, { slot: context });
+	});
 
 	async function triggerVirtualPress() {
 		if (!active || !context || !slot) return;

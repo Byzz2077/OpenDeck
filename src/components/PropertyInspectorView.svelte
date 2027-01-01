@@ -3,217 +3,145 @@
 	import type { DeviceInfo } from "$lib/DeviceInfo";
 	import type { Profile } from "$lib/Profile";
 
+	import { listenWhileMounted } from "$lib/events";
 	import { t } from "$lib/i18n";
+	import { parseContext, slotsOf } from "$lib/keyPanel";
 	import { getWebserverUrl, getWebSocketPort } from "$lib/ports";
 	import { inspectedInstance, profileRevision } from "$lib/propertyInspector";
 
 	import { invoke } from "@tauri-apps/api/core";
-	import { listen } from "@tauri-apps/api/event";
-
-	let iframes: { [context: string]: HTMLIFrameElement } = {};
-	let iframeContainer: HTMLDivElement;
-	let iframeClosePopup: HTMLButtonElement;
-	let iframePopupsOpen: string[] = [];
 
 	export let device: DeviceInfo;
 	export let profile: Profile;
 
-	async function iframeOnLoad(event: Event, instance: ActionInstance) {
-		const iframe = iframes[instance.context] ?? event.target;
-		const split = instance.context.split(".");
-
-		const position = parseInt(split[3]);
-		let coordinates: { row: number; column: number };
-		if (split[2] == "Encoder") {
-			coordinates = { row: 0, column: position };
-		} else {
-			coordinates = { row: Math.floor(position / device.columns), column: position % device.columns };
-		}
-
-		if (instance == null || !iframe?.src || !iframe.src.startsWith(getWebserverUrl())) return;
-		const info = JSON.stringify(await invoke("make_info", { plugin: instance.action.plugin }));
-
-		iframe?.contentWindow?.postMessage(
-			{
-				event: "connect",
-				payload: [
-					getWebSocketPort(),
-					instance.context,
-					"registerPropertyInspector",
-					info,
-					JSON.stringify({
-						action: instance.action.uuid,
-						context: instance.context,
-						device: split[0],
-						payload: {
-							settings: instance.settings,
-							coordinates,
-							controller: split[2],
-							state: instance.current_state,
-							isInMultiAction: parseInt(split[4]) != 0,
-						},
-					}),
-				],
-			},
-			getWebserverUrl(),
-		);
-	}
-
-	const closePopup = (context: string) => {
-		const iframe = iframes[context];
-		if (iframe) {
-			iframe.style.position = "";
-			iframe.style.left = "";
-			iframe.style.top = "";
-			iframe.style.width = "100%";
-			iframe.style.height = "100%";
-			iframe.style.display = $inspectedInstance == context ? "block" : "none";
-			iframe.contentWindow?.postMessage({ event: "windowClosed" }, getWebserverUrl());
-		}
-
-		iframePopupsOpen = iframePopupsOpen.filter((e) => e != context);
-
-		if (iframePopupsOpen.length == 0) {
-			iframeContainer.style.position = "";
-			iframeContainer.style.width = "";
-			iframeContainer.style.height = "";
-			iframeContainer.style.padding = "";
-			iframeContainer.style.zIndex = "0";
-			iframeContainer.style.maxHeight = "";
-
-			iframeClosePopup.style.display = "none";
-		}
-	};
-
-	window.addEventListener("message", ({ data }) => {
-		if (data.event == "windowOpened") {
-			const iframe = iframes[data.payload];
-			iframe.style.position = "absolute";
-			iframe.style.left = "36px";
-			iframe.style.top = "36px";
-			iframe.style.width = "calc(100% - 72px)";
-			iframe.style.height = "calc(100% - 72px)";
-			iframe.style.display = "block";
-
-			iframePopupsOpen.push(data.payload);
-
-			iframeContainer.style.position = "absolute";
-			iframeContainer.style.width = "100%";
-			iframeContainer.style.height = "100%";
-			iframeContainer.style.padding = "36px";
-			iframeContainer.style.zIndex = "20";
-			iframeContainer.style.maxHeight = "100vh";
-
-			iframeClosePopup.style.display = "block";
-		} else if (data.event == "windowClosed") {
-			closePopup(data.payload);
-		} else if (data.event == "openUrl") {
-			invoke("open_url", { url: data.payload });
-		} else if (data.event == "fetch") {
-			function combineUint8Arrays(arrays: Uint8Array[]): Uint8Array {
-				const totalLength = arrays.reduce((acc, curr) => acc + curr.length, 0);
-				let mergedArray = new Uint8Array(totalLength);
-				let offset = 0;
-
-				arrays.forEach((item) => {
-					mergedArray.set(item, offset);
-					offset += item.length;
-				});
-
-				return mergedArray;
-			}
-
-			window
-				// @ts-expect-error
-				.fetchCORS(...data.payload.args)
-				.then(async (response: Response) => {
-					const chunks = [];
-					if (response.body) {
-						const reader = response.body.getReader();
-						while (true) {
-							const { done, value } = await reader.read();
-							if (done) break;
-							chunks.push(value);
-						}
-					}
-					const body = combineUint8Arrays(chunks);
-
-					iframes[data.payload.context]?.contentWindow?.postMessage(
-						{
-							event: "fetchResponse",
-							payload: {
-								id: data.payload.id,
-								response: {
-									url: response.url,
-									body,
-									headers: response.headers.entries().toArray(),
-									status: response.status,
-									statusText: response.statusText,
-								},
-							},
-						},
-						getWebserverUrl(),
-					);
-				})
-				.catch((error: any) => {
-					iframes[data.payload.context]?.contentWindow?.postMessage({ event: "fetchError", payload: { id: data.payload.id, error } }, getWebserverUrl());
-				});
-		}
-	});
+	let iframes: { [context: string]: HTMLIFrameElement } = {};
+	/** Property inspectors that have opened a window of their own, which is shown on top of everything else. The last one is in front. */
+	let popups: string[] = [];
 
 	const nonNull = <T,>(o: T | null): o is T => o != null;
-	$: instances = profile.keys
+	$: instances = [...profile.keys, ...profile.sliders, ...profile.infobars]
 		.filter(nonNull)
-		.reduce((prev, current) => prev.concat(current.children ? [current, ...current.children] : current), [] as ActionInstance[])
-		.concat(profile.sliders.filter(nonNull))
-		.concat(profile.infobars.filter(nonNull));
+		.flatMap((instance) => [instance, ...(instance.children ?? [])])
+		.filter(({ action }) => action.property_inspector);
 
-	listen("plugin_reloaded", ({ payload }: { payload: string }) => {
-		for (const instance of instances) {
-			if (instance.action.plugin == payload && iframes[instance.context]) {
-				iframes[instance.context].src += "";
-				if ($inspectedInstance == instance.context) {
-					invoke("switch_property_inspector", { new: instance.context });
-				}
-			}
+	const post = (context: string, event: string, payload?: unknown) => iframes[context]?.contentWindow?.postMessage({ event, payload }, getWebserverUrl());
+
+	/** Reads an instance again, as plugins and property inspectors change settings without the UI being told. */
+	async function readInstance(inspected: string): Promise<ActionInstance | undefined> {
+		const { context } = parseContext(inspected);
+		const current: Profile = await invoke("get_profile", { device: context.device, id: context.profile });
+		const parent = slotsOf(current, context.controller)[context.position];
+		return [parent, ...(parent?.children ?? [])].find((instance) => instance?.context == inspected) ?? undefined;
+	}
+
+	async function connect(inspected: string) {
+		const instance = await readInstance(inspected);
+		if (!instance) return;
+		const { context, index } = parseContext(inspected);
+		const info = await invoke("make_info", { plugin: instance.action.plugin });
+		const columns = context.controller == "Encoder" ? device.encoders : device.columns;
+
+		post(inspected, "connect", [
+			getWebSocketPort(),
+			inspected,
+			"registerPropertyInspector",
+			JSON.stringify(info),
+			JSON.stringify({
+				action: instance.action.uuid,
+				context: inspected,
+				device: context.device,
+				payload: {
+					settings: instance.settings,
+					coordinates: { row: Math.floor(context.position / columns), column: context.position % columns },
+					controller: context.controller,
+					state: instance.current_state,
+					isInMultiAction: index != 0,
+				},
+			}),
+		]);
+	}
+
+	function closePopup(context: string) {
+		popups = popups.filter((other) => other != context);
+		post(context, "windowClosed");
+	}
+
+	/** Sends a request for a property inspector, as its own ones are blocked if the server does not expect them. */
+	async function forwardFetch({ context, id, args }: { context: string; id: number; args: Parameters<typeof fetch> }) {
+		try {
+			// @ts-expect-error
+			const response: Response = await window.fetchCORS(...args);
+			const { url, status, statusText } = response;
+			const headers = [...response.headers.entries()];
+			// Some statuses, such as 204, must not have a body.
+			const body = response.body ? new Uint8Array(await response.arrayBuffer()) : null;
+			post(context, "fetchResponse", { id, response: { url, status, statusText, headers, body } });
+		} catch (error) {
+			post(context, "fetchError", { id, error });
+		}
+	}
+
+	function handleMessage({ data }: MessageEvent) {
+		switch (data?.event) {
+			case "windowOpened":
+				if (iframes[data.payload]) popups = [...popups.filter((other) => other != data.payload), data.payload];
+				break;
+			case "windowClosed":
+				closePopup(data.payload);
+				break;
+			case "openUrl":
+				invoke("open_url", { url: data.payload });
+				break;
+			case "fetch":
+				forwardFetch(data.payload);
+				break;
+		}
+	}
+
+	listenWhileMounted<string>("plugin_reloaded", (plugin) => {
+		for (const { action, context } of instances) {
+			if (action.plugin != plugin || !iframes[context]) continue;
+			iframes[context].src += "";
+			if ($inspectedInstance == context) invoke("switch_property_inspector", { new: context });
 		}
 	});
 </script>
 
 <svelte:window
+	on:message={handleMessage}
 	on:keydown={(event) => {
-		if (event.key == "Escape" && iframePopupsOpen.length > 0) {
-			closePopup(iframePopupsOpen[iframePopupsOpen.length - 1]);
-		}
+		if (event.key != "Escape" || event.defaultPrevented || !popups.length) return;
+		event.preventDefault();
+		closePopup(popups[popups.length - 1]);
 	}}
 />
 
-<div class="grow min-h-0 overflow-auto bg-neutral-900" bind:this={iframeContainer}>
-	<button
-		bind:this={iframeClosePopup}
-		on:click={() => closePopup(iframePopupsOpen[iframePopupsOpen.length - 1])}
-		class="absolute top-2 right-2 text-2xl text-neutral-300 font-bold hidden"
-	>
-		✕
-	</button>
-	{#if !instances.some((instance) => instance.context == $inspectedInstance && instance.action.property_inspector)}
+<div class="bg-neutral-900 {popups.length ? 'absolute inset-0 z-20' : 'grow min-h-0 overflow-auto'}">
+	{#if popups.length}
+		<button
+			on:click={() => closePopup(popups[popups.length - 1])}
+			class="absolute top-2 right-2 text-2xl text-neutral-300 font-bold"
+			aria-label={$t("settings.close")}
+		>
+			✕
+		</button>
+	{:else if !instances.some(({ context }) => context == $inspectedInstance)}
 		<div class="flex justify-center items-center h-full px-6 text-center text-neutral-400">
 			{$inspectedInstance ? $t("key_panel.no_settings") : $t("key_panel.none.hint")}
 		</div>
 	{/if}
 	{#key $profileRevision}
-		{#each instances as instance (instance.context)}
-			{#if instance.action.property_inspector}
-				<iframe
-					title={$t("property_inspector.title")}
-					class="w-full h-full hidden"
-					class:block!={$inspectedInstance == instance.context}
-					src={getWebserverUrl(instance.action.property_inspector + "|opendeck_property_inspector")}
-					name={instance.context}
-					bind:this={iframes[instance.context]}
-					on:load={(event) => iframeOnLoad(event, instance)}
-				/>
-			{/if}
+		{#each instances as { context, action } (context)}
+			{@const isPopup = popups.includes(context)}
+			<iframe
+				title={$t("property_inspector.title")}
+				class={isPopup ? "absolute inset-9 w-[calc(100%-4.5rem)] h-[calc(100%-4.5rem)]" : "w-full h-full"}
+				class:hidden={popups.length ? context != popups[popups.length - 1] : context != $inspectedInstance}
+				src={getWebserverUrl(action.property_inspector + "|opendeck_property_inspector")}
+				name={context}
+				bind:this={iframes[context]}
+				on:load={() => connect(context)}
+			/>
 		{/each}
 	{/key}
 </div>

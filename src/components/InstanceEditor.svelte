@@ -4,17 +4,18 @@
 
 	import Pencil from "phosphor-svelte/lib/Pencil";
 	import Trash from "phosphor-svelte/lib/Trash";
-	import FontField from "./FontField.svelte";
+	import KeyImage from "./KeyImage.svelte";
 	import PictureFrame from "./PictureFrame.svelte";
-	import Switch from "./Switch.svelte";
+	import TextStyleEditor from "./TextStyleEditor.svelte";
 
+	import { showError } from "$lib/dialogs";
 	import { t } from "$lib/i18n";
 	import { keyPanelMode, type KeyPanelMode } from "$lib/keyPanel";
-	import { CanvasLock, renderImage, resizeImage } from "$lib/rendererHelper";
+	import { colourPicture, MAX_PICTURE_FILE_SIZE, readPicture } from "$lib/pictures";
+	import { resizeImage } from "$lib/rendererHelper";
 
 	import { invoke } from "@tauri-apps/api/core";
 	import { getCurrentWebview } from "@tauri-apps/api/webview";
-	import { message } from "@tauri-apps/plugin-dialog";
 	import { createEventDispatcher, onMount } from "svelte";
 
 	export let instance: ActionInstance;
@@ -22,16 +23,13 @@
 
 	const dispatch = createEventDispatcher<{ remove: void }>();
 
-	/** The same limit is used for files that are dropped on Linux. */
-	const MAX_IMAGE_SIZE = 100 * 1024 * 1024;
-	const ALIGNMENTS = ["top", "middle", "bottom"] as const;
-	const TEXT_COLOURS = ["#FFFFFF", "#FFD84A", "#FF9EC4", "#7CC8FF", "#7FE0B8", "#FF9A94", "#000000"];
+	/** A new picture fills the key, wherever the previous one was moved to. */
+	const CENTRED = { image_scale: 100, image_x: 0, image_y: 0 };
 
 	let index = instance.current_state;
 	$: if (index >= instance.states.length) index = 0;
 	$: state = instance.states[index];
-	$: bold = state.style.includes("Bold");
-	$: italic = state.style.includes("Italic");
+	$: defaultImage = instance.action.states[index]?.image ?? instance.action.icon;
 	$: wide = instance.context.split(".").at(-3) == "Infobar";
 
 	// Plugins change the state as well, so it is only sent to the backend when it is edited here.
@@ -42,15 +40,6 @@
 
 	function setTitle(title: string) {
 		edit({ text_override: title || null, show: state.show || title != "" });
-	}
-
-	function setStyle(newBold: boolean, newItalic: boolean) {
-		edit({ style: newBold && newItalic ? "Bold Italic" : newBold ? "Bold" : newItalic ? "Italic" : "Regular" });
-	}
-
-	function setNumber(key: "size" | "stroke_size", input: HTMLInputElement) {
-		const value = input.valueAsNumber;
-		if (Number.isInteger(value) && value >= parseInt(input.min) && value <= parseInt(input.max)) edit({ [key]: value });
 	}
 
 	function toggle(mode: KeyPanelMode) {
@@ -73,10 +62,9 @@
 			const mayMove = !wide && /^data:image\/(gif|webp|a?png);/.test(image);
 			if (mayMove && (await invoke<boolean>("set_animated_picture", { ...target, image }))) return;
 			const resized = (await resizeImage(image)) ?? image;
-			if (instance.context == target.context && instance.states[target.index])
-				edit({ image_override: resized, image_scale: 100, image_x: 0, image_y: 0 }, target.index);
-		} catch (error: any) {
-			message(String(error?.message ?? error), { title: $t("instance_editor.image.failed"), buttons: { ok: $t("dialog.ok") } });
+			if (instance.context == target.context && instance.states[target.index]) edit({ image_override: resized, ...CENTRED }, target.index);
+		} catch (error) {
+			showError($t("instance_editor.image.failed"), error);
 		} finally {
 			preparing = false;
 		}
@@ -85,13 +73,8 @@
 	function setImageFromFile(file: File | undefined) {
 		if (!file?.type.startsWith("image/")) return;
 		setImage(() => {
-			if (file.size > MAX_IMAGE_SIZE) throw new Error($t("instance_editor.image.too_large", { size: MAX_IMAGE_SIZE / 1024 / 1024 }));
-			return new Promise((resolve, reject) => {
-				const reader = new FileReader();
-				reader.onload = () => resolve(reader.result as string);
-				reader.onerror = () => reject(reader.error);
-				reader.readAsDataURL(file);
-			});
+			if (file.size > MAX_PICTURE_FILE_SIZE) throw new Error($t("instance_editor.image.too_large", { size: MAX_PICTURE_FILE_SIZE / 1024 / 1024 }));
+			return readPicture(file);
 		});
 	}
 
@@ -100,19 +83,15 @@
 	}
 
 	function setImageFromColour(colour: string) {
-		const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
-		const context = canvas.getContext("2d");
-		if (!context) return;
-		context.fillStyle = colour;
-		context.fillRect(0, 0, 1, 1);
-		edit({ image_override: canvas.toDataURL("image/png") });
+		const picture = colourPicture(colour);
+		if (picture) edit({ image_override: picture, ...CENTRED });
 	}
 
 	function resetImage() {
-		if (state.image_override) edit({ image_override: null });
+		if (state.image_override) edit({ image_override: null, ...CENTRED });
 		// Support further resetting the base image to the manifest value as a migration path
 		// for profiles where the base image and user override image were indistinguishable.
-		else edit({ image: instance.action.states[index]?.image ?? instance.action.icon });
+		else edit({ image: defaultImage, ...CENTRED });
 	}
 
 	let dragActive = false;
@@ -146,18 +125,6 @@
 			unlisten?.();
 		};
 	});
-
-	let canvas: HTMLCanvasElement;
-	const lock = new CanvasLock();
-	$: if (canvas) render(state, instance.action.states[index]?.image ?? instance.action.icon);
-	async function render(state: ActionState, fallback: string) {
-		const unlock = await lock.lock();
-		try {
-			await renderImage(canvas, null, state, fallback, false, false, true, false, false, 0);
-		} finally {
-			unlock();
-		}
-	}
 </script>
 
 <div class="flex flex-col grow gap-4 min-h-0 text-neutral-200">
@@ -178,11 +145,7 @@
 			aria-label={$t("instance_editor.image")}
 			aria-pressed={$keyPanelMode == "picture"}
 		>
-			{#if wide}
-				<canvas bind:this={canvas} class="block w-full" width={496} height={116} />
-			{:else}
-				<canvas bind:this={canvas} class="block w-full h-full" width={240} height={240} />
-			{/if}
+			<KeyImage {instance} {index} {wide} />
 			{#if preparing}
 				<span class="absolute inset-0 grid place-items-center bg-black/60" role="status" aria-label={$t("instance_editor.image.preparing")}>
 					<span class="w-8 h-8 border-4 border-neutral-500 border-t-neutral-200 rounded-full animate-spin"></span>
@@ -245,7 +208,7 @@
 			<PictureFrame
 				{state}
 				{wide}
-				fallback={instance.action.states[index]?.image ?? instance.action.icon}
+				fallback={defaultImage}
 				on:move={({ detail }) => (instance.states[index] = { ...state, ...detail })}
 				on:done={() => edit({})}
 			/>
@@ -279,128 +242,6 @@
 			/>
 		</div>
 	{:else if $keyPanelMode == "text"}
-		<div class="flex flex-col grow gap-4 pb-2 panel-scroll">
-			<div class="grid grid-cols-3 gap-2" role="group" aria-label={$t("instance_editor.alignment")}>
-				{#each ALIGNMENTS as alignment}
-					{@const chosen = state.alignment == alignment}
-					<button
-						class="flex justify-center h-14 p-2.5 rounded-2xl {chosen ? 'bg-(--accent)' : 'bg-neutral-700 hover:bg-neutral-600'}"
-						class:items-start={alignment == "top"}
-						class:items-center={alignment == "middle"}
-						class:items-end={alignment == "bottom"}
-						on:click={() => edit({ alignment })}
-						title={$t(`instance_editor.alignment.${alignment}`)}
-						aria-label={$t(`instance_editor.alignment.${alignment}`)}
-						aria-pressed={chosen}
-					>
-						<span class="w-9 h-1.5 rounded-full {chosen ? 'bg-neutral-800' : 'bg-neutral-300'}"></span>
-					</button>
-				{/each}
-			</div>
-
-			<div class="flex flex-row flex-wrap items-center gap-2 py-1 pl-1" role="group" aria-label={$t("instance_editor.colour")}>
-				{#each TEXT_COLOURS as colour}
-					{@const chosen = state.colour.toUpperCase() == colour}
-					<button
-						class="w-8 h-8 border border-neutral-500 rounded-full"
-						class:ring-2={chosen}
-						class:ring-offset-2={chosen}
-						class:ring-neutral-200={chosen}
-						class:ring-offset-neutral-900={chosen}
-						style:background={colour}
-						on:click={() => edit({ colour })}
-						aria-label={colour}
-						aria-pressed={chosen}
-					></button>
-				{/each}
-				<input
-					type="color"
-					value={state.colour.slice(0, 7)}
-					on:input={(event) => edit({ colour: event.currentTarget.value })}
-					class="colour-input"
-					aria-label={$t("instance_editor.colour")}
-				/>
-			</div>
-
-			<div class="flex flex-row items-center gap-3">
-				<label for="editor-size" class="shrink-0 text-neutral-400">{$t("instance_editor.font.size")}</label>
-				<input
-					type="range"
-					min="6"
-					max="48"
-					value={state.size}
-					on:input={(event) => setNumber("size", event.currentTarget)}
-					class="grow min-w-0"
-					aria-label={$t("instance_editor.font.size")}
-				/>
-				<input
-					type="number"
-					min="1"
-					max="200"
-					value={state.size}
-					on:input={(event) => setNumber("size", event.currentTarget)}
-					class="w-16 h-10 px-2 text-center bg-neutral-700 rounded-xl"
-					id="editor-size"
-				/>
-			</div>
-
-			<div class="flex flex-row gap-2">
-				<FontField value={state.family} on:change={({ detail }) => edit({ family: detail })} />
-				<div class="flex flex-row shrink-0 gap-1">
-					<button class="style-button font-bold" class:chosen={bold} on:click={() => setStyle(!bold, italic)} aria-pressed={bold}>B</button>
-					<button class="style-button italic" class:chosen={italic} on:click={() => setStyle(bold, !italic)} aria-pressed={italic}>I</button>
-					<button
-						class="style-button underline"
-						class:chosen={state.underline}
-						on:click={() => edit({ underline: !state.underline })}
-						aria-pressed={state.underline}>U</button
-					>
-				</div>
-			</div>
-
-			<div class="flex flex-row items-center gap-3">
-				<label for="editor-outline" class="grow text-neutral-400">{$t("instance_editor.outline")}</label>
-				<input
-					type="color"
-					value={state.stroke_colour.slice(0, 7)}
-					on:input={(event) => edit({ stroke_colour: event.currentTarget.value })}
-					class="colour-input"
-					aria-label={$t("instance_editor.stroke")}
-				/>
-				<input
-					type="number"
-					min="0"
-					max="100"
-					value={state.stroke_size}
-					on:input={(event) => setNumber("stroke_size", event.currentTarget)}
-					class="w-16 h-10 px-2 text-center bg-neutral-700 rounded-xl"
-					id="editor-outline"
-				/>
-			</div>
-
-			<Switch label={$t("instance_editor.show")} checked={state.show} on:change={({ detail }) => edit({ show: detail })} />
-		</div>
+		<TextStyleEditor {state} on:change={({ detail }) => edit(detail)} />
 	{/if}
 </div>
-
-<style>
-	.colour-input {
-		flex-shrink: 0;
-		width: 2.25rem;
-		height: 1.75rem;
-		border-radius: 0.5rem;
-		background: none;
-	}
-
-	.style-button {
-		width: 2.75rem;
-		height: 2.75rem;
-		border-radius: 0.875rem;
-		background: var(--color-neutral-700);
-	}
-
-	.style-button.chosen {
-		background: var(--accent);
-		color: var(--color-neutral-800);
-	}
-</style>

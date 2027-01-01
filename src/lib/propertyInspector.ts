@@ -1,18 +1,17 @@
 import type { Action } from "./Action.ts";
 import type { Context } from "./Context.ts";
 
+import { invoke } from "@tauri-apps/api/core";
 import { type Writable, writable } from "svelte/store";
 
+/** The instance that is selected, or the slot if there is none in it. */
 export const inspectedInstance: Writable<string | Context | null> = writable(null);
 
-import { invoke } from "@tauri-apps/api/core";
-let old: string | Context | null = null;
-inspectedInstance.subscribe(async (value) => {
-	await invoke("switch_property_inspector", {
-		old: typeof old == "string" ? old : null,
-		new: typeof value == "string" ? value : null,
-	});
-	old = value;
+let shown: string | null = null;
+inspectedInstance.subscribe((value) => {
+	const previous = shown;
+	shown = typeof value == "string" ? value : null;
+	invoke("switch_property_inspector", { old: previous, new: shown });
 });
 
 /** Changes when instances were replaced from outside of the UI, so that property inspectors are loaded again. */
