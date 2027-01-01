@@ -25,6 +25,15 @@ async function show(app: App, label: string, id: string, selector?: string) {
 	await app.click(label, selector);
 	await until(`${id} is open`, () => selected(app) == id);
 	await until(`${id} is shown`, () => app.deck.events.some(({ event, context }) => event == "willAppear" && context?.startsWith(`${DEVICE}.${id}.`)));
+	// The window loads the profile after the device shows it.
+	await until(`${id} is open in the window`, () =>
+		app.script(
+			`const page = document.querySelector("[role=group][aria-label=Pages] > [data-item][aria-pressed=true]");
+			const tab = document.querySelector("nav [aria-current=true]");
+			return (page ?? tab)?.dataset.item == arguments[0] && document.querySelector("h1 input")?.value == tab.innerText.trim();`,
+			id,
+		),
+	);
 }
 
 /** Presses a key, and waits until the page is open that it leads to. */
