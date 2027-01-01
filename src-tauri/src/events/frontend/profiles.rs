@@ -178,11 +178,6 @@ pub async fn change_profiles(app: AppHandle, device: String, change: ProfileChan
 	let before = locks.device_stores.get_profiles(&device)?;
 	let Applied { profiles: after, created, deleted } = apply(&info, &change, &before, &mut locks).await?;
 	locks.device_stores.set_profiles(&device, &after)?;
-	for id in &deleted {
-		crate::animations::close_files(&crate::shared::config_dir().join("images").join(&device).join(id)).await;
-		locks.profile_stores.delete_profile(&device, id);
-	}
-
 	if matches!(change, ProfileChange::AddPage { .. } | ProfileChange::Connect { .. }) {
 		add_page_buttons(&info, &before, &after, &mut locks).await?;
 	}
@@ -190,6 +185,11 @@ pub async fn change_profiles(app: AppHandle, device: String, change: ProfileChan
 	let replaced = before.replaced_first_pages(&after);
 	for instance in follow_first_pages(&device, &before, &after, &replaced, &mut locks) {
 		let _ = crate::events::outbound::settings::did_receive_settings(&instance, false).await;
+	}
+	// Keys must not lead to files that are gone, even if the app is closed in between.
+	for id in &deleted {
+		crate::animations::close_files(&crate::shared::config_dir().join("images").join(&device).join(id)).await;
+		locks.profile_stores.delete_profile(&device, id);
 	}
 	// The application watcher locks its profiles first, so this must not wait for them while the others are locked.
 	drop(locks);
